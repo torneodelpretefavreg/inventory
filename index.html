@@ -202,6 +202,11 @@ textarea{resize:vertical;min-height:62px}
 .login{min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--ink);padding:16px}
 .login-box{background:var(--paper);border-radius:14px;padding:26px 22px;width:100%;max-width:350px;display:grid;gap:10px;box-shadow:0 12px 40px rgba(0,0,0,.3)}
 
+/* righe d'ordine già coperte dal magazzino */
+tr.riga-mag td{background:#f6f5f0}
+tr.riga-mag td .cellinput,tr.riga-mag td .num{color:var(--muted)}
+tr.riga-mag td strong.num{text-decoration:line-through;font-weight:500}
+
 /* intestazione home */
 .home-brand{display:flex;align-items:center;gap:16px;padding:18px 22px;background:var(--card);border-bottom:1px solid var(--line-soft)}
 .home-brand-tit{font:700 26px/1.1 Georgia,serif;color:var(--ink);letter-spacing:.01em}
@@ -273,6 +278,8 @@ textarea{resize:vertical;min-height:62px}
   tbody tr > td:first-child[data-label=""]{order:-2;margin-left:0;margin-right:10px}
   tfoot tr{background:#f7f6f2}
   td{padding-top:2px;padding-bottom:2px}
+  tbody tr.riga-mag{background:#f6f5f0}
+  tbody tr.riga-mag td{background:transparent}
   td input:not([type=checkbox]),td select,td .cellinput{padding:7px 9px}
 
   /* righe compatte: chiuse mostrano solo nome e 1-2 valori, si aprono toccandole */
@@ -323,7 +330,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.11.21-2";     // collection Firestore
+const APP_VERSION = "2026.12.02-1";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -725,26 +732,31 @@ function buildSeed(){
 }
 
 /* ============================ calcoli ============================ */
-/* quantita = quantità ordinata (lordo); reso = quantità restituita; i totali sono calcolati sul netto */
-const qtaNetta = r => n(r.quantita) - n(r.reso);
+/* quantita = quantità necessaria; daMagazzino = parte già in magazzino (non si ordina);
+   reso = quantità restituita. Ordinato = quantita - daMagazzino; i totali sono calcolati sul netto (ordinato - reso) */
+const qtaMag = r => Math.min(Math.max(n(r.daMagazzino), 0), Math.max(n(r.quantita), 0));
+const qtaNetta = r => n(r.quantita) - qtaMag(r) - n(r.reso);
+const tuttoDaMag = r => n(r.quantita) > 0 && qtaMag(r) >= n(r.quantita);
 function rigaTot(r){
   const cu = n(r.prezzo) * (1 + parseIva(r.iva));
-  const qL = n(r.quantita), qR = n(r.reso), qN = qL - qR;
-  return {costoUnitario:cu, qtaLorda:qL, qtaResa:qR, qtaNetta:qN,
+  const qM = qtaMag(r), qL = n(r.quantita) - qM, qR = n(r.reso), qN = qL - qR;
+  return {costoUnitario:cu, qtaTotale:n(r.quantita), qtaMag:qM, qtaLorda:qL, qtaResa:qR, qtaNetta:qN,
           imponibile:n(r.prezzo)*qN, iva:(cu - n(r.prezzo))*qN, totale:cu*qN,
           imponibileLordo:n(r.prezzo)*qL, totaleLordo:cu*qL,
           resoImponibile:n(r.prezzo)*qR, resoTotale:cu*qR};
 }
 const haResi = o => (o.righe||[]).some(r => n(r.reso) !== 0);
+const haMag = o => (o.righe||[]).some(r => qtaMag(r) > 0);
 function ordineTot(o){
   return (o.righe||[]).reduce((acc,r) => {
     const t = rigaTot(r);
-    acc.imponibile += t.imponibile; acc.iva += t.iva; acc.totale += t.totale; acc.righe++;
+    acc.imponibile += t.imponibile; acc.iva += t.iva; acc.totale += t.totale;
+    if (tuttoDaMag(r)) acc.righeMag++; else acc.righe++;
     acc.pezzi += t.qtaNetta;
     acc.imponibileLordo += t.imponibileLordo; acc.totaleLordo += t.totaleLordo;
     acc.resoImponibile += t.resoImponibile; acc.resoTotale += t.resoTotale;
     return acc;
-  }, {imponibile:0, iva:0, totale:0, righe:0, pezzi:0, imponibileLordo:0, totaleLordo:0, resoImponibile:0, resoTotale:0});
+  }, {imponibile:0, iva:0, totale:0, righe:0, righeMag:0, pezzi:0, imponibileLordo:0, totaleLordo:0, resoImponibile:0, resoTotale:0});
 }
 function costoProdotto(p, artById){
   return (p.componenti||[]).reduce((s,c) => {
@@ -818,6 +830,37 @@ async function seedProLoco(){
   }catch(e){ console.warn("seed Pro Loco", e); }
 }
 
+/* Ordine Tosano (Festa della vigilia): segna una tantum la parte già presente nei magazzini Futsal / Pro Loco.
+   Tocca solo l'ordine e le righe indicate, e solo se la quantità è ancora quella letta il 02/12/2026. */
+const MIG_TOSANO_ID = "mig_tosano_mag_2026_12";
+const MIG_TOSANO = {ordine:"mwuq4qwanhgk50", righe:{
+  "GIN BASE":[22.5, 2.5], "VODKA BASE":[12.5, 7.5], "VODKA BELUGA":[0.5, 0.5], "GIN HENDRICK'S":[1.5, 1.5],
+  "RUM SCURO":[3.5, 3.5], "TEQUILA":[2.5, 2.5], "AMARO DEL CAPO":[0.5, 0.5], "SAMBUCO":[0.5, 0.5]
+}};
+async function migraTosano(){
+  if (Store.mode !== "cloud" || !Store.db) return;
+  const col = Store.db.collection(DB_ROOT);
+  const refs = {mig: col.doc(MIG_TOSANO_ID), ord: col.doc("ordini")};
+  try{
+    await Store.db.runTransaction(async tx => {
+      const [m, o] = await Promise.all([tx.get(refs.mig), tx.get(refs.ord)]);
+      if (m.exists || !o.exists) return;
+      const items = o.data().items || [];
+      let segnate = 0;
+      const nuovi = items.map(ord => {
+        if (ord.id !== MIG_TOSANO.ordine) return ord;
+        return {...ord, righe:(ord.righe||[]).map(r => {
+          const k = norm(r.descrizione), regola = Object.entries(MIG_TOSANO.righe).find(([d]) => norm(d) === k);
+          if (!regola || n(r.quantita) !== regola[1][0] || n(r.daMagazzino) > 0) return r;
+          segnate++; return {...r, daMagazzino: regola[1][1]};
+        })};
+      });
+      if (segnate) tx.set(refs.ord, {items:nuovi, ts:Date.now()});
+      tx.set(refs.mig, {fatto:true, righe:segnate, ts:Date.now()});
+    });
+  }catch(e){ console.warn("migrazione Tosano", e); }
+}
+
 /* ============================ LOGO ============================ */
 /* Logo Inventory: etichetta blu con codice a barre, una barra in oro */
 function LogoInventory({size=44, code=true}){
@@ -860,7 +903,7 @@ function App(){
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3600);
   }, []);
   useEffect(() => { localStorage.setItem(LS_PREFIX+"tab", tab); }, [tab]);
-  useEffect(() => { seedProLoco(); }, []);
+  useEffect(() => { seedProLoco(); migraTosano(); }, []);
 
   const artById = useMemo(() => Object.fromEntries(articoli.map(a => [a.id, a])), [articoli]);
   const ubById  = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
@@ -1155,7 +1198,9 @@ const COL_DEF = [
   {k:"um",        l:"UM",            x:"UM",              w:62},
   {k:"prezzo",    l:"Importo unit.", x:"IMPORTO UNITARIO",w:104, n:true},
   {k:"iva",       l:"IVA",           x:"IVA %",           w:74,  n:true},
-  {k:"quantita",  l:"Qtà ordinata",  x:"QUANTITÀ ORDINATA", w:92, n:true},
+  {k:"quantita",  l:"Qtà",           x:"QUANTITÀ",        w:92, n:true},
+  {k:"daMagazzino",l:"Da magazzino", x:"DA MAGAZZINO",    w:96,  n:true, def:false, auto:"mag"},
+  {k:"daOrdinare",l:"Da ordinare",   x:"DA ORDINARE",     w:92,  n:true, calc:true, def:false, auto:"mag"},
   {k:"reso",      l:"Reso",          x:"RESO",            w:96,  n:true, def:false, auto:true},
   {k:"qtaNetta",  l:"Qtà netta",     x:"QUANTITÀ NETTA",  w:92,  n:true, calc:true, def:false, auto:true},
   {k:"costoUn",   l:"Costo unit.",   x:"COSTO UNITARIO",  w:104, n:true, calc:true},
@@ -1164,8 +1209,8 @@ const COL_DEF = [
   {k:"costoTot",  l:"Costo netto",   x:"COSTO NETTO",     w:112, n:true, calc:true},
   {k:"note",      l:"Note",          x:"NOTE",            w:120}
 ];
-/* le colonne "auto" (resi) compaiono da sole appena una riga ha un reso */
-const colVis = (o, c) => (o.colonne && o.colonne[c.k] !== undefined) ? !!o.colonne[c.k] : (c.auto ? haResi(o) : c.def !== false);
+/* le colonne "auto" compaiono da sole: quelle dei resi appena una riga ha un reso, quelle del magazzino appena una riga ha una parte "da magazzino" */
+const colVis = (o, c) => (o.colonne && o.colonne[c.k] !== undefined) ? !!o.colonne[c.k] : (c.auto === "mag" ? haMag(o) : c.auto ? haResi(o) : c.def !== false);
 const valCol = (r, k) => {
   const rt = rigaTot(r);
   switch(k){
@@ -1173,6 +1218,8 @@ const valCol = (r, k) => {
     case "prezzo": return n(r.prezzo);
     case "quantita": return n(r.quantita);
     case "reso": return n(r.reso);
+    case "daMagazzino": return rt.qtaMag;
+    case "daOrdinare": return rt.qtaLorda;
     case "qtaNetta": return rt.qtaNetta;
     case "costoUn": return rt.costoUnitario;
     case "costoLordo": return rt.totaleLordo;
@@ -1230,6 +1277,8 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
       case "iva":       return <Num className="cellinput n" value={Math.round(parseIva(r.iva)*10000)/100} onChange={v=>setRiga(r.id,{iva:parseIva(v)})}/>;
       case "quantita":  return <Num className="cellinput n" value={r.quantita} onChange={v=>setRiga(r.id,{quantita:v})}/>;
       case "reso":      return <Num className="cellinput n" value={r.reso || 0} onChange={v=>setRiga(r.id,{reso:v})}/>;
+      case "daMagazzino": return <Num className="cellinput n" value={r.daMagazzino || 0} onChange={v=>setRiga(r.id,{daMagazzino:v})}/>;
+      case "daOrdinare":  return <span className="num" style={rt.qtaLorda > 0 ? {fontWeight:600} : {color:"var(--muted)"}}>{num(rt.qtaLorda, 2)}</span>;
       case "qtaNetta":  return <span className="num" style={rt.qtaNetta < 0 ? {color:"var(--red, #b3261e)"} : null}>{num(rt.qtaNetta, 2)}</span>;
       case "costoUn":   return <span className="num muted">{num(rt.costoUnitario,4)}</span>;
       case "costoLordo":return <span className="num muted">{eur(rt.totaleLordo)}</span>;
@@ -1282,7 +1331,7 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
     <div className="card">
       <header>
         <h3>Righe dell'ordine</h3>
-        <span className="muted small">{t.righe} righe · {num(t.pezzi,0)} pezzi</span>
+        <span className="muted small">{t.righe} righe da ordinare · {num(t.pezzi,0)} pezzi{t.righeMag ? " · " + t.righeMag + " già in magazzino" : ""}</span>
         <div className="spacer"/>
         {selR.length > 0 && <>
           <span className="tag b">{selR.length} selezionate</span>
@@ -1292,6 +1341,7 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
         <button className="btn sm" onClick={addVuota}>+ Riga</button>
         <button className="btn sm" onClick={()=>setColOpen(true)}>Colonne</button>
         <button className="btn sm" title="Mostra le colonne per registrare i resi" onClick={()=>patch({colonne:{...(ordine.colonne||{}), reso:true, qtaNetta:true, costoLordo:true, costoReso:true}})}>Resi</button>
+        <button className="btn sm" title="Mostra le colonne per segnare cosa c'è già in magazzino" onClick={()=>patch({colonne:{...(ordine.colonne||{}), daMagazzino:true, daOrdinare:true}})}>Magazzino</button>
         <button className="btn sm" onClick={()=>setImp("ordine")}>Importa Excel</button>
         <button className="btn sm" onClick={templateOrdine}>Modello</button>
         <button className="btn sm" onClick={()=>esportaOrdineExcel(ordine)}>Excel</button>
@@ -1321,11 +1371,11 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
                   onChange={e=>setSelR(e.target.checked ? righe.map(r => r.id) : [])}/>
               </th>
               <th style={{minWidth:230}}>Articolo</th>
-              {colStd.map(c => <th key={c.k} className={c.n?"t-right":""} style={{width:c.w, minWidth:c.n?undefined:c.w}}>{c.l}</th>)}
+              {colStd.map(c => <th key={c.k} className={c.n?"t-right":""} style={{width:c.w, minWidth:c.n?Math.min(c.w,84):c.w}}>{c.l}</th>)}
               {colCustom.map(cc => <th key={cc.id} className={cc.tipo==="numero"?"t-right":""} style={{minWidth:110}}>{cc.nome}</th>)}
               <th style={{width:58}}></th>
             </tr></thead>
-            <tbody>{righe.map((r,i) => <tr key={r.id} style={selR.includes(r.id)?{background:"var(--gold-soft)"}:null}>
+            <tbody>{righe.map((r,i) => <tr key={r.id} className={tuttoDaMag(r) ? "riga-mag" : ""} style={selR.includes(r.id)?{background:"var(--gold-soft)"}:null}>
               <td className="t-center">
                 <input type="checkbox" style={{width:"auto"}} checked={selR.includes(r.id)}
                   onChange={e=>setSelR(e.target.checked ? [...selR, r.id] : selR.filter(id => id !== r.id))}/>
@@ -1338,6 +1388,8 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
                     if (a) collegaArticolo(r.id, a.id); else setRiga(r.id, {descrizione:v, articoloId:""});
                   }}/>
                 {!r.articoloId && r.descrizione && <span className="tag" style={{fontSize:10,marginTop:2}}>fuori anagrafica</span>}
+                {tuttoDaMag(r) ? <span className="tag g" style={{fontSize:10,marginTop:2,marginLeft:4}}>già in magazzino · esclusa</span>
+                  : qtaMag(r) > 0 ? <span className="tag g" style={{fontSize:10,marginTop:2,marginLeft:4}}>{num(qtaMag(r),2)} da magazzino</span> : null}
               </td>
               {colStd.map(c => <td key={c.k} className={c.n?"t-right":""}>{cella(r, c)}</td>)}
               {colCustom.map(cc => <td key={cc.id} className={cc.tipo==="numero"?"t-right":""}>
@@ -1352,7 +1404,7 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
             </tr>)}</tbody>
             <tfoot><tr><td colSpan={nCols}>
               <div style={{display:"flex",gap:24,justifyContent:"flex-end",alignItems:"baseline",flexWrap:"wrap"}}>
-                <span className="small muted">{t.righe} righe · {num(t.pezzi,0)} pezzi</span>
+                <span className="small muted">{t.righe} righe da ordinare · {num(t.pezzi,0)} pezzi{t.righeMag ? " · " + t.righeMag + " già in magazzino (escluse)" : ""}</span>
                 {t.resoImponibile !== 0 && <>
                   <span className="muted">Ordinato <span className="num">{eur(t.imponibileLordo)}</span></span>
                   <span className="muted">Reso <span className="num">−{eur(t.resoImponibile)}</span></span>
@@ -1584,7 +1636,7 @@ function esportaOrdinePdf(o){
       const v = c.get(r);
       return typeof v === "number" ? num(v, Number.isInteger(v) ? 0 : (Math.abs(v) < 10 ? 4 : 2)) : String(v ?? "");
     })]),
-    y + 4, {columnStyles: styles}
+    y + 4, {columnStyles: styles, didParseCell: d => { if (d.section === "body" && tuttoDaMag((o.righe||[])[d.row.index] || {})) d.cell.styles.textColor = [150,150,150]; }}
   );
   const righeTot = [];
   if (t.resoImponibile !== 0){
