@@ -330,7 +330,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.02-1";     // collection Firestore
+const APP_VERSION = "2026.12.13-1";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -861,6 +861,51 @@ async function migraTosano(){
   }catch(e){ console.warn("migrazione Tosano", e); }
 }
 
+/* Aggiunte al magazzino Pro Loco del 13/12/2026 (una tantum, protette dal documento PL_AGG_ID).
+   I caricabatterie già presenti sono le 5 basi di ricarica: cambia solo il nome, non la quantità. */
+const PL_AGG_ID = "pl_agg_2026_12_13";
+const PL_AGG = [
+  ["VASSOI TONDI CRODINO", 3, "pz"],
+  ["GILET GIALLI", 24, "pz"],
+  ["RADIOLINE", 9, "pz"],
+  ["PRESE USB PER RADIOLINE", 2, "pz"]
+];
+const PL_AGG_RINOMINA = {id:"mwpkyvrda0kdzk", da:"CARICABATTERIE RADIOLINE", a:"BASI RICARICA RADIOLINE"};
+async function aggiuntePL(){
+  if (Store.mode !== "cloud" || !Store.db) return;
+  const col = Store.db.collection(DB_ROOT);
+  const refs = {g: col.doc(PL_AGG_ID), art: col.doc("articoli"), ub: col.doc("pl_ubicazioni"), mov: col.doc("pl_movimenti")};
+  try{
+    await Store.db.runTransaction(async tx => {
+      const [g, a, u, m] = await Promise.all([tx.get(refs.g), tx.get(refs.art), tx.get(refs.ub), tx.get(refs.mov)]);
+      if (g.exists) return;
+      let articoli = (a.exists && a.data().items) || [];
+      const ubicazioni = (u.exists && u.data().items) || [];
+      const movimenti = (m.exists && m.data().items) || [];
+      const luogo = ubicazioni.find(x => norm(x.nome) === norm("Magazzino Pro Loco")) || ubicazioni[0];
+      if (!luogo) return;
+      articoli = articoli.map(x => (x.id === PL_AGG_RINOMINA.id && norm(x.descrizione) === norm(PL_AGG_RINOMINA.da))
+        ? {...x, descrizione: PL_AGG_RINOMINA.a, note: ""} : x);
+      const idx = {}; articoli.forEach(x => idx[norm(x.descrizione)] = x);
+      const nuoviA = [], movs = [];
+      PL_AGG.forEach(([descr, qta, um]) => {
+        let art = idx[norm(descr)];
+        if (!art){
+          art = {id:uid(), codice:"", descrizione:descr, fornitore:"", categoria:"Pro Loco", um, prezzo:0, iva:0,
+                 contenuto:1, umBase:um, prezzoVendita:0, scortaMin:0, cespite:false, note:"", attivo:true};
+          idx[norm(descr)] = art; nuoviA.push(art);
+        }
+        movs.push({id:uid(), data:"2026-12-13", tipo:"Rettifica", articoloId:art.id, quantita:qta,
+                   ubicazioneId:luogo.id, valoreUnitario:0, note:"Aggiunta inventario Pro Loco 13/12"});
+      });
+      const ts = Date.now();
+      tx.set(refs.art, {items:[...articoli, ...nuoviA], ts});
+      tx.set(refs.mov, {items:[...movs, ...movimenti], ts});
+      tx.set(refs.g, {fatto:true, righe:movs.length, ts});
+    });
+  }catch(e){ console.warn("aggiunte Pro Loco", e); }
+}
+
 /* ============================ LOGO ============================ */
 /* Logo Inventory: etichetta blu con codice a barre, una barra in oro */
 function LogoInventory({size=44, code=true}){
@@ -903,7 +948,7 @@ function App(){
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3600);
   }, []);
   useEffect(() => { localStorage.setItem(LS_PREFIX+"tab", tab); }, [tab]);
-  useEffect(() => { seedProLoco(); migraTosano(); }, []);
+  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); }, []);
 
   const artById = useMemo(() => Object.fromEntries(articoli.map(a => [a.id, a])), [articoli]);
   const ubById  = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
