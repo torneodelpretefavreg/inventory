@@ -330,7 +330,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.21-1";     // collection Firestore
+const APP_VERSION = "2026.12.21-2";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -935,6 +935,34 @@ async function ordineVigilia(){
   }catch(e){ console.warn("ordine Vigilia", e); }
 }
 
+/* Aggiunta all'ORDINE VIGILIA 2026 (21/12/2026): Tequila Azul Reposado 0,7 L a 199 € IVA compresa.
+   Gira dopo ordineVigilia(); se l'ordine non c'è ancora non segna nulla e riprova alla prossima apertura. */
+const ORD_VIG_AGG_ID = "ord_vigilia_agg_2026_12_21";
+const ORD_VIG_AGG = [["TEQUILA AZUL REPOSADO 0,7 L", 1, Math.round(199 / 1.22 * 10000) / 10000, 0.22, "pz"]];
+async function ordineVigiliaAggiunte(){
+  if (Store.mode !== "cloud" || !Store.db) return;
+  const col = Store.db.collection(DB_ROOT);
+  const refs = {g: col.doc(ORD_VIG_AGG_ID), ord: col.doc("ordini")};
+  try{
+    await Store.db.runTransaction(async tx => {
+      const [g, o] = await Promise.all([tx.get(refs.g), tx.get(refs.ord)]);
+      if (g.exists) return;
+      const ordini = (o.exists && o.data().items) || [];
+      const i = ordini.findIndex(x => norm(x.titolo) === norm("ORDINE VIGILIA 2026") && norm(x.fornitore) === norm("TOSANO"));
+      if (i < 0) return;
+      const ord = ordini[i], righe = [...(ord.righe || [])];
+      ORD_VIG_AGG.forEach(([descrizione, quantita, prezzo, iva, um]) => {
+        if (righe.some(r => norm(r.descrizione) === norm(descrizione))) return;
+        righe.push({id: uid(), articoloId: "", categoria: "", descrizione, fornitore: "TOSANO", um, prezzo, iva, quantita, note: ""});
+      });
+      const nuovi = [...ordini]; nuovi[i] = {...ord, righe};
+      const ts = Date.now();
+      tx.set(refs.ord, {items: nuovi, ts});
+      tx.set(refs.g, {fatto: true, ts});
+    });
+  }catch(e){ console.warn("aggiunte ordine Vigilia", e); }
+}
+
 /* ============================ LOGO ============================ */
 /* Logo Inventory: etichetta blu con codice a barre, una barra in oro */
 function LogoInventory({size=44, code=true}){
@@ -977,7 +1005,7 @@ function App(){
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3600);
   }, []);
   useEffect(() => { localStorage.setItem(LS_PREFIX+"tab", tab); }, [tab]);
-  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia(); }, []);
+  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte); }, []);
 
   const artById = useMemo(() => Object.fromEntries(articoli.map(a => [a.id, a])), [articoli]);
   const ubById  = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
