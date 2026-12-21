@@ -330,7 +330,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.13-1";     // collection Firestore
+const APP_VERSION = "2026.12.21-1";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -906,6 +906,35 @@ async function aggiuntePL(){
   }catch(e){ console.warn("aggiunte Pro Loco", e); }
 }
 
+/* Ordine Vigilia 2026 dalla fattura Tosano n. 0035 0027 010840 del 20/12/2026 (pagine 1 e 2).
+   I prezzi della fattura sono IVA compresa: qui sono salvati come imponibile (prezzo / (1 + IVA)),
+   così i totali dell'app tornano con quelli della fattura. Una tantum, protetto da ORD_VIG_ID. */
+const ORD_VIG_ID = "ord_vigilia_tosano_2026_12";
+const ORD_VIG_RIGHE = [["SUCCO SANTAL PERA LT.1", 6, 1.1393, 0.22, "pz"], ["CAMPARI BITTER 25° LT.1", 2, 14.0164, 0.22, "pz"], ["BOARIO BABY NAT. X6 ML.500", 12, 0.7295, 0.22, "conf"], ["NEGRONI STINCO GR.600", 12, 3.6273, 0.1, "pz"], ["SALAMELLE PREPARAZ. BASE CARNE", 1.294, 3.5364, 0.1, "kg"], ["PUNTA DI PETTO BOVINO ADULTO", 0.468, 8.0909, 0.1, "kg"], ["GIN LARIOS LT.1", 8, 8.3607, 0.22, "pz"], ["SCHWEPPES TONICA PET LT.1", 60, 0.9016, 0.22, "pz"], ["RED BULL ENERGY DRINK ML.250", 72, 0.9836, 0.22, "pz"], ["SCHWEPPES POMPELMO ROSA LT.1", 6, 0.8197, 0.22, "pz"], ["FRASASSI GASSATA ML.500 X12", 3, 1.3525, 0.22, "conf"], ["JAGERMEISTER LT.1", 4, 13.5246, 0.22, "pz"], ["BOERO ZUCCHERO CANNA CL.75", 2, 3.9091, 0.1, "pz"], ["COCA COLA LT.2 X2", 3, 2.459, 0.22, "conf"], ["FERRARI BRUT ASTUCCIATO ML.750", 12, 11.4754, 0.22, "pz"], ["PEPSI COLA LATTINA CL.33", 48, 0.3689, 0.22, "pz"], ["GIN MARE 42.7 CL.70", 6, 26.9672, 0.22, "pz"], ["CA' DI MARI PROSECCO DOC CL.75", 18, 2.9918, 0.22, "pz"], ["SCATOLA SPESA TOSANO", 3, 0.6557, 0.22, "pz"], ["LEMONSODA PET LT.1,25", 48, 0.9836, 0.22, "pz"], ["ROKU GIN 43 CL.70", 3, 19.5902, 0.22, "pz"], ["CANNUCCE COMPOSTABILI NERE X100", 5, 1.6311, 0.22, "conf"], ["EDGAR SOPPER DRY GIN 40 LT.1", 9, 10.5738, 0.22, "pz"], ["COSTINE SUINO", 4.63, 4.0909, 0.1, "kg"], ["OROBICA NATURALE PET LT.2", 6, 0.1803, 0.22, "pz"], ["ROCKFRUIT PASSION FRUIT CL.75", 2, 6.8182, 0.1, "pz"], ["TEQUILA LA CHANCLA 35 CL.70", 3, 6.9672, 0.22, "pz"], ["ENDRIZZI BRUT TRENTO DOC NERA CL.75", 6, 10.6475, 0.22, "pz"], ["MARTINI ROSSO LT.1", 2, 6.9672, 0.22, "pz"], ["ACQUA PASUBIO ML.500 X6", 4, 0.6967, 0.22, "conf"], ["JANOKA VODKA 37.5 LT.1", 4, 6.5574, 0.22, "pz"]];
+async function ordineVigilia(){
+  if (Store.mode !== "cloud" || !Store.db) return;
+  const col = Store.db.collection(DB_ROOT);
+  const refs = {g: col.doc(ORD_VIG_ID), ord: col.doc("ordini")};
+  try{
+    await Store.db.runTransaction(async tx => {
+      const [g, o] = await Promise.all([tx.get(refs.g), tx.get(refs.ord)]);
+      if (g.exists) return;
+      const ordini = (o.exists && o.data().items) || [];
+      const num = ordini.filter(x => (x.numero||"").includes("2026")).length + 1;
+      const ordine = {
+        id: uid(), numero: String(num).padStart(3,"0") + "/2026", titolo: "ORDINE VIGILIA 2026", fornitore: "TOSANO",
+        data: "2026-12-20", dataConsegna: "", evento: "Festa della vigilia", stato: "Ricevuto", ricevutoIl: "2026-12-20", ubicazioneId: "",
+        note: "Fattura Tosano Curtatone n. 0035 0027 010840 del 20/12/2026 (scontrino 21, cassa 27), pagine 1 e 2. Prezzi della fattura IVA compresa.",
+        righe: ORD_VIG_RIGHE.map(([descrizione, quantita, prezzo, iva, um]) => ({id: uid(), articoloId: "", categoria: "",
+          descrizione, fornitore: "TOSANO", um, prezzo, iva, quantita, note: ""}))
+      };
+      const ts = Date.now();
+      tx.set(refs.ord, {items: [ordine, ...ordini], ts});
+      tx.set(refs.g, {fatto: true, righe: ordine.righe.length, ts});
+    });
+  }catch(e){ console.warn("ordine Vigilia", e); }
+}
+
 /* ============================ LOGO ============================ */
 /* Logo Inventory: etichetta blu con codice a barre, una barra in oro */
 function LogoInventory({size=44, code=true}){
@@ -948,7 +977,7 @@ function App(){
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3600);
   }, []);
   useEffect(() => { localStorage.setItem(LS_PREFIX+"tab", tab); }, [tab]);
-  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); }, []);
+  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia(); }, []);
 
   const artById = useMemo(() => Object.fromEntries(articoli.map(a => [a.id, a])), [articoli]);
   const ubById  = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
