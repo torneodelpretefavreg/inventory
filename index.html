@@ -207,6 +207,15 @@ tr.riga-mag td{background:#f6f5f0}
 tr.riga-mag td .cellinput,tr.riga-mag td .num{color:var(--muted)}
 tr.riga-mag td strong.num{text-decoration:line-through;font-weight:500}
 
+/* finestra esporta */
+.exp-sez{margin-bottom:14px}
+.exp-tit{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;display:flex;gap:8px;align-items:center}
+.exp-reset{border:0;background:none;color:var(--gold);font-size:12px;font-weight:600;cursor:pointer;text-transform:none;letter-spacing:0;padding:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:5px 11px;font-size:12.5px;cursor:pointer;color:var(--text)}
+.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+@media(max-width:700px){.chip{padding:7px 12px;font-size:13.5px}}
+
 /* intestazione home */
 .home-brand{display:flex;align-items:center;gap:16px;padding:18px 22px;background:var(--card);border-bottom:1px solid var(--line-soft)}
 .home-brand-tit{font:700 26px/1.1 Georgia,serif;color:var(--ink);letter-spacing:.01em}
@@ -330,7 +339,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.22-2";     // collection Firestore
+const APP_VERSION = "2026.12.22-3";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -651,6 +660,98 @@ function pdfFooter(doc){
     doc.text("Generato il "+dmy(today())+" · Inventory", 14, doc.internal.pageSize.getHeight()-8);
     doc.text(i+"/"+p, doc.internal.pageSize.getWidth()-14, doc.internal.pageSize.getHeight()-8, {align:"right"});
   }
+}
+
+/* ============================ ESPORTA (PDF / Excel con filtri) ============================ */
+/* viste: [{k, l, righe:[{...}], colonne:[{k, l, num?:decimali, data?:true, somma?:true, def?:false, w?:larghezza xlsx}],
+            filtri:[{k, l, tipo:"testo"|"lista"|"date"|"spunta", get:r=>valore}]}]
+   iniziali: valori di partenza dei filtri (stesse chiavi), presi dalla pagina */
+function EsportaModal({titolo, file, viste, iniziali={}, onClose}){
+  const [vk, setVk] = useState(viste[0].k);
+  const v = viste.find(x => x.k === vk) || viste[0];
+  const [f, setF] = useState(() => ({...iniziali}));
+  const [cols, setCols] = useState(() => Object.fromEntries(viste.map(x => [x.k, x.colonne.filter(c => c.def !== false).map(c => c.k)])));
+  const setFil = (k, val) => setF(o => ({...o, [k]: val}));
+  const vuoto = "(vuoto)";
+  const val = (x, r) => { const s = x.get(r); return s === undefined || s === null || s === "" ? vuoto : String(s); };
+  const opzioni = useMemo(() => Object.fromEntries(v.filtri.filter(x => x.tipo === "lista")
+    .map(x => [x.k, [...new Set(v.righe.map(r => val(x, r)))].sort((a, b) => a.localeCompare(b))])), [v]);
+  const passa = r => v.filtri.every(x => {
+    const s = f[x.k];
+    if (x.tipo === "lista") return !s || !s.length || s.includes(val(x, r));
+    if (x.tipo === "date"){ const d = String(x.get(r) || ""); return (!s || !s.da || d >= s.da) && (!s || !s.a || d <= s.a); }
+    if (x.tipo === "spunta") return !s || !!x.get(r);
+    if (x.tipo === "testo") return !s || byText(s, ...[].concat(x.get(r)));
+    return true;
+  });
+  const righe = v.righe.filter(passa);
+  const colSel = v.colonne.filter(c => (cols[vk] || []).includes(c.k));
+  const toggleCol = k => setCols(o => { const l = o[vk] || []; return {...o, [vk]: l.includes(k) ? l.filter(x => x !== k) : v.colonne.map(c => c.k).filter(x => x === k || l.includes(x))}; });
+  const toggleVal = (k, s) => { const l = f[k] || []; setFil(k, l.includes(s) ? l.filter(x => x !== s) : [...l, s]); };
+  const somme = Object.fromEntries(colSel.filter(c => c.somma).map(c => [c.k, righe.reduce((t, r) => t + n(r[c.k]), 0)]));
+  const testoCella = (c, x) => c.data ? dmy(x) : c.num !== undefined ? (x === "" || x === null || x === undefined ? "" : num(n(x), c.num)) : String(x ?? "");
+  const riepilogo = v.filtri.map(x => {
+    const s = f[x.k];
+    if (x.tipo === "lista" && s && s.length) return x.l + ": " + s.join(", ");
+    if (x.tipo === "date" && s && (s.da || s.a)) return x.l + ": " + (s.da ? "dal " + dmy(s.da) : "") + (s.a ? " al " + dmy(s.a) : "");
+    if (x.tipo === "spunta" && s) return x.l;
+    if (x.tipo === "testo" && s) return "“" + s + "”";
+    return null;
+  }).filter(Boolean).join(" · ");
+  const nomeFile = slug(file + (viste.length > 1 ? "_" + v.l : ""));
+
+  const pdf = () => {
+    if (!colSel.length){ return; }
+    const doc = pdfDoc(colSel.length > 6 ? "l" : "p");
+    const meta = [["Righe", String(righe.length)], ...colSel.filter(c => c.somma).map(c => [c.l, num(somme[c.k], c.num ?? 2)]), ["Data", dmy(today())]];
+    const y = pdfHead(doc, titolo + (viste.length > 1 ? " · " + v.l : ""), (riepilogo || "Tutti i dati").slice(0, 160), meta);
+    const body = righe.map(r => colSel.map(c => testoCella(c, r[c.k])));
+    const haTot = colSel.some(c => c.somma);
+    if (haTot) body.push(colSel.map((c, i) => c.somma ? num(somme[c.k], c.num ?? 2) : i === 0 ? "TOTALE" : ""));
+    const styles = {}; colSel.forEach((c, i) => { if (c.num !== undefined) styles[i] = {halign: "right"}; });
+    pdfTable(doc, colSel.map(c => c.l), body, y + 4, {columnStyles: styles,
+      didParseCell: d => { if (haTot && d.section === "body" && d.row.index === body.length - 1){ d.cell.styles.fontStyle = "bold"; d.cell.styles.fillColor = [236,234,227]; } }});
+    pdfFooter(doc); doc.save(nomeFile + ".pdf");
+  };
+  const excel = () => {
+    if (!colSel.length){ return; }
+    const aoa = [colSel.map(c => c.l.toUpperCase())];
+    righe.forEach(r => aoa.push(colSel.map(c => c.data ? dmy(r[c.k]) : c.num !== undefined ? (r[c.k] === "" ? "" : n(r[c.k])) : (r[c.k] ?? ""))));
+    if (colSel.some(c => c.somma)) aoa.push([], colSel.map((c, i) => c.somma ? somme[c.k] : i === 0 ? "TOTALE" : ""));
+    aoaToFile([{name: (v.l || titolo).toUpperCase(), cols: colSel.map(c => c.w || (c.num !== undefined ? 14 : 24)), aoa}], nomeFile + ".xlsx");
+  };
+
+  return <Modal lg title={"Esporta · " + titolo} onClose={onClose} footer={<>
+    <span className="small muted" style={{marginRight:"auto"}}>{righe.length} righe · {colSel.length} colonne</span>
+    <button className="btn" onClick={onClose}>Chiudi</button>
+    <button className="btn" disabled={!righe.length || !colSel.length} onClick={excel}>Excel</button>
+    <button className="btn gold" disabled={!righe.length || !colSel.length} onClick={pdf}>PDF</button>
+  </>}>
+    {viste.length > 1 && <div className="exp-sez">
+      <div className="exp-tit">Cosa esportare</div>
+      <div className="chips">{viste.map(x => <button key={x.k} className={"chip" + (x.k === vk ? " on" : "")} onClick={() => setVk(x.k)}>{x.l}</button>)}</div>
+    </div>}
+    {v.filtri.map(x => <div key={x.k} className="exp-sez">
+      <div className="exp-tit">{x.l}
+        {x.tipo === "lista" && (f[x.k] || []).length > 0 && <button className="exp-reset" onClick={() => setFil(x.k, [])}>tutti</button>}</div>
+      {x.tipo === "testo" && <input value={f[x.k] || ""} onChange={e => setFil(x.k, e.target.value)} placeholder="Contiene…" style={{width:"100%",maxWidth:420}}/>}
+      {x.tipo === "spunta" && <label className="small" style={{display:"flex",gap:8,alignItems:"center"}}>
+        <input type="checkbox" style={{width:"auto"}} checked={!!f[x.k]} onChange={e => setFil(x.k, e.target.checked)}/> {x.desc || "Sì"}</label>}
+      {x.tipo === "date" && <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+        <label className="small" style={{display:"flex",gap:6,alignItems:"center"}}>dal <input type="date" value={(f[x.k] || {}).da || ""} onChange={e => setFil(x.k, {...(f[x.k] || {}), da: e.target.value})} style={{width:"auto"}}/></label>
+        <label className="small" style={{display:"flex",gap:6,alignItems:"center"}}>al <input type="date" value={(f[x.k] || {}).a || ""} onChange={e => setFil(x.k, {...(f[x.k] || {}), a: e.target.value})} style={{width:"auto"}}/></label>
+      </div>}
+      {x.tipo === "lista" && <div className="chips">
+        {(opzioni[x.k] || []).map(s => <button key={s} className={"chip" + ((f[x.k] || []).includes(s) ? " on" : "")} onClick={() => toggleVal(x.k, s)}>{s}</button>)}
+        {(opzioni[x.k] || []).length === 0 && <span className="small muted">nessun valore</span>}
+      </div>}
+    </div>)}
+    <div className="exp-sez">
+      <div className="exp-tit">Colonne</div>
+      <div className="chips">{v.colonne.map(c => <button key={c.k} className={"chip" + ((cols[vk] || []).includes(c.k) ? " on" : "")} onClick={() => toggleCol(c.k)}>{c.l}</button>)}</div>
+    </div>
+    <p className="small muted" style={{margin:"4px 0 0"}}>Nessuna voce scelta in un filtro = tutte. Il PDF esce orizzontale quando ci sono più di 6 colonne.</p>
+  </Modal>;
 }
 
 /* ============================ dati di esempio (da LISTA_MATERIALE.xlsx) ============================ */
@@ -1293,6 +1394,7 @@ function Ordini({ctx}){
   const [activeId, setActiveId] = useState(null);
   const [q, setQ] = useState("");
   const [filtroStato, setFiltroStato] = useState("");
+  const [expO, setExpO] = useState(false);
   const [del, setDel] = useState(null);
   const [selO, setSelO] = useState([]);
   const [delSelO, setDelSelO] = useState(false);
@@ -1316,6 +1418,27 @@ function Ordini({ctx}){
   const openOrds = openIds.map(id => ordini.find(o => o.id === id)).filter(Boolean);
 
   return <>
+    {expO && <EsportaModal titolo="Ordini" file="ordini" onClose={()=>setExpO(false)}
+      iniziali={{q, stato: filtroStato ? [filtroStato] : []}}
+      viste={(() => {
+        const filtri = [{k:"q",l:"Cerca",tipo:"testo",get:r=>[r.titolo,r.numero,r.fornitore,r.evento,r.articolo||""]},
+          {k:"stato",l:"Stato",tipo:"lista",get:r=>r.stato},{k:"fornitore",l:"Fornitore",tipo:"lista",get:r=>r.fornitore},
+          {k:"evento",l:"Evento",tipo:"lista",get:r=>r.evento},{k:"data",l:"Data ordine",tipo:"date",get:r=>r.data}];
+        const ord = ordini.map(o => { const t = ordineTot(o); return {numero:o.numero||"", titolo:o.titolo||"", fornitore:o.fornitore||"", evento:o.evento||"",
+          data:o.data||"", stato:o.stato||"", righe:t.righe, imponibile:t.imponibile, iva:t.iva, totale:t.totale}; });
+        const rig = []; ordini.forEach(o => (o.righe||[]).forEach(r => { const rt = rigaTot(r);
+          rig.push({numero:o.numero||"", titolo:o.titolo||"", fornitore:o.fornitore||"", evento:o.evento||"", data:o.data||"", stato:o.stato||"",
+            articolo:r.descrizione||"", categoria:r.categoria||"", um:r.um||"", qta:rt.qtaTotale, mag:rt.qtaMag, ordinata:rt.qtaLorda, costo:rt.costoUnitario, totale:rt.totale}); }));
+        return [
+          {k:"o", l:"Elenco ordini", righe:ord, filtri,
+           colonne:[{k:"numero",l:"N.",w:10},{k:"titolo",l:"Titolo",w:32},{k:"fornitore",l:"Fornitore",w:18},{k:"evento",l:"Evento",w:20},{k:"data",l:"Data",data:true,w:12},
+             {k:"stato",l:"Stato",w:12},{k:"righe",l:"Righe",num:0},{k:"imponibile",l:"Imponibile",num:2,somma:true,def:false},{k:"iva",l:"IVA",num:2,somma:true,def:false},{k:"totale",l:"Totale",num:2,somma:true}]},
+          {k:"r", l:"Prodotti degli ordini", righe:rig, filtri:[...filtri, {k:"categoria",l:"Categoria",tipo:"lista",get:r=>r.categoria}],
+           colonne:[{k:"titolo",l:"Ordine",w:28},{k:"fornitore",l:"Fornitore",def:false,w:18},{k:"data",l:"Data",data:true,def:false,w:12},{k:"articolo",l:"Articolo",w:36},
+             {k:"categoria",l:"Categoria",def:false,w:16},{k:"um",l:"UM",w:8},{k:"qta",l:"Qtà",num:2},{k:"mag",l:"Da magazzino",num:2,def:false},{k:"ordinata",l:"Ordinata",num:2,def:false},
+             {k:"costo",l:"Costo unit.",num:4},{k:"totale",l:"Totale",num:2,somma:true}]}
+        ];
+      })()}/>}
     <Top title="Ordini" hint={ordini.length + " ordini · " + openOrds.length + " aperti"}>
       <button className="btn" onClick={templateOrdine}>Scarica modello Excel</button>
       <button className="btn gold" onClick={creaOrdine}>Nuovo ordine</button>
@@ -1343,7 +1466,7 @@ function Ordini({ctx}){
               <button className="btn sm" onClick={()=>setSelO([])}>Deseleziona</button>
               <button className="btn sm danger" onClick={()=>setDelSelO(true)}>Elimina selezionati</button>
             </>}
-            <button className="btn" onClick={()=>esportaElencoOrdini(ordini)}>Esporta elenco</button>
+            <button className="btn" onClick={()=>setExpO(true)}>Esporta</button>
           </div>
           <div className="card">
             {lista.length === 0
@@ -1883,6 +2006,7 @@ function Articoli({ctx}){
   const [delSel, setDelSel] = useState(false);
   const [sel, setSel] = useState([]);
   const [imp, setImp] = useState(false);
+  const [exp, setExp] = useState(false);
   const fileRef = useRef(null);
 
   const lista = articoli.filter(a => byText(q, a.descrizione, a.codice, a.fornitore, a.categoria)
@@ -1937,10 +2061,25 @@ function Articoli({ctx}){
   };
 
   return <>
+    {exp && <EsportaModal titolo="Articoli" file="articoli" onClose={()=>setExp(false)}
+      iniziali={{q, categoria: fCat ? [fCat] : [], fornitore: fForn ? [fForn] : []}}
+      viste={[{k:"a", l:"Articoli",
+        righe: articoli.map(a => ({codice:a.codice||"", articolo:a.descrizione, categoria:a.categoria||"", fornitore:a.fornitore||"", um:a.um||"",
+          prezzo:n(a.prezzo), iva:Math.round(parseIva(a.iva)*10000)/100, costo:costoUn(a), contenuto:n(a.contenuto)||1, umBase:a.umBase||a.um||"",
+          costoBase:costoBase(a), vendita:n(a.prezzoVendita), scorta:n(a.scortaMin), cespite:a.cespite?"Sì":"", note:a.note||"", _c:!!a.cespite, _att:a.attivo!==false}))
+          .sort((x,y) => x.articolo.localeCompare(y.articolo)),
+        colonne:[{k:"codice",l:"Codice",def:false,w:12},{k:"articolo",l:"Articolo",w:38},{k:"categoria",l:"Categoria",w:18},{k:"fornitore",l:"Fornitore",w:18},
+          {k:"um",l:"UM",w:8},{k:"prezzo",l:"Imp. unit.",num:4,def:false},{k:"iva",l:"IVA %",num:0,def:false},{k:"costo",l:"Costo unit.",num:4},
+          {k:"contenuto",l:"Contenuto",num:2,def:false},{k:"umBase",l:"UM base",def:false,w:8},{k:"costoBase",l:"Costo/UM base",num:4,def:false},
+          {k:"vendita",l:"Pr. vendita",num:2},{k:"scorta",l:"Scorta min",num:0,def:false},{k:"cespite",l:"Cespite",def:false,w:8},{k:"note",l:"Note",def:false,w:26}],
+        filtri:[{k:"q",l:"Cerca",tipo:"testo",get:r=>[r.articolo,r.codice,r.categoria,r.fornitore]},
+          {k:"categoria",l:"Categoria",tipo:"lista",get:r=>r.categoria},{k:"fornitore",l:"Fornitore",tipo:"lista",get:r=>r.fornitore},
+          {k:"cesp",l:"Solo cespiti",tipo:"spunta",desc:"Solo i beni durevoli",get:r=>r._c},
+          {k:"att",l:"Solo attivi",tipo:"spunta",desc:"Escludi gli articoli disattivati",get:r=>r._att}]}]}/>}
     <Top title="Articoli" hint={articoli.length + " articoli in anagrafica"}>
       <button className="btn" onClick={templateArticoli}>Modello</button>
       <button className="btn" onClick={()=>fileRef.current.click()}>Importa Excel</button>
-      <button className="btn" onClick={esporta}>Esporta Excel</button>
+      <button className="btn" onClick={()=>setExp(true)}>Esporta</button>
       <button className="btn gold" onClick={aggiungi}>Nuovo articolo</button>
       <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{display:"none"}} onChange={importa}/>
     </Top>
@@ -2265,6 +2404,7 @@ function Giacenze({ctx}){
   const [rett, setRett] = useState(null);
   const fileRef = useRef(null);
 
+  const [exp, setExp] = useState(false);
   const gm = giacenzeMap(movimenti);
   const righe = Object.entries(gm).map(([k,qta]) => {
     const [aid, uid_] = k.split("|");
@@ -2347,10 +2487,23 @@ function Giacenze({ctx}){
       <div className="spacer"/>
       <button className="btn" onClick={templateMagazzino}>Modello</button>
       <button className="btn" onClick={()=>fileRef.current.click()}>Importa</button>
-      <button className="btn" onClick={esporta}>Excel</button>
-      <button className="btn" onClick={esportaPdf}>PDF</button>
+      <button className="btn gold" onClick={()=>setExp(true)}>Esporta</button>
       <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{display:"none"}} onChange={importa}/>
     </div>
+    {exp && <EsportaModal titolo={"Magazzino " + (proLoco ? "Pro Loco" : "Futsal")} file={"giacenze_" + (proLoco ? "proloco" : "futsal")} onClose={()=>setExp(false)}
+      iniziali={{q, luogo: fUb && ubById[fUb] ? [ubById[fUb].nome] : [], disp: soloDisp}}
+      viste={[{k:"g", l:"Giacenze",
+        righe: Object.entries(gm).map(([k,qta]) => { const [aid, u_] = k.split("|"); const a = artById[aid]; if (!a) return null; const u = ubById[u_];
+          return {articolo:a.descrizione, categoria:a.categoria||"", fornitore:a.fornitore||"", luogo:u?u.nome:"", giacenza:qta, um:a.um||"",
+                  costo:costoUn(a), valore:costoUn(a)*qta, scorta:n(a.scortaMin), cespite:a.cespite?"Sì":"", _a:a}; }).filter(Boolean)
+          .sort((x,y) => x.articolo.localeCompare(y.articolo)),
+        colonne:[{k:"articolo",l:"Articolo",w:38},{k:"categoria",l:"Categoria",w:18},{k:"fornitore",l:"Fornitore",def:false,w:18},{k:"luogo",l:"Luogo",w:20},
+          {k:"giacenza",l:"Giacenza",num:2},{k:"um",l:"UM",w:8},{k:"scorta",l:"Scorta min",num:0,def:false},{k:"costo",l:"Costo unit.",num:4},{k:"valore",l:"Valore",num:2,somma:true},{k:"cespite",l:"Cespite",def:false,w:8}],
+        filtri:[{k:"q",l:"Cerca",tipo:"testo",get:r=>[r.articolo,r.categoria,r.fornitore]},
+          {k:"categoria",l:"Categoria",tipo:"lista",get:r=>r.categoria},{k:"fornitore",l:"Fornitore",tipo:"lista",get:r=>r.fornitore},
+          {k:"luogo",l:"Luogo",tipo:"lista",get:r=>r.luogo},
+          {k:"disp",l:"Solo con giacenza",tipo:"spunta",desc:"Escludi gli articoli a zero",get:r=>Math.abs(r.giacenza)>0.0001},
+          {k:"sotto",l:"Solo sotto scorta",tipo:"spunta",desc:"Solo quelli sotto la scorta minima",get:r=>r.scorta>0 && r.giacenza<r.scorta}]}]}/>}
 
     <div className="card">
       {righe.length === 0
@@ -2405,6 +2558,7 @@ function Movimenti({ctx}){
   const [q, setQ] = useState("");
   const [nuovo, setNuovo] = useState(null);
   const [del, setDel] = useState(null);
+  const [exp, setExp] = useState(false);
 
   const lista = movimenti
     .filter(m => { const a = artById[m.articoloId]; return byText(q, a?a.descrizione:"", m.note, m.tipo); })
@@ -2423,9 +2577,22 @@ function Movimenti({ctx}){
     <div className="toolbar">
       <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca movimento…"/></div>
       <div className="spacer"/>
-      <button className="btn" onClick={esporta}>Esporta Excel</button>
+      <button className="btn" onClick={()=>setExp(true)}>Esporta</button>
       <button className="btn gold" onClick={()=>setNuovo(vuoto())}>Nuovo movimento</button>
     </div>
+    {exp && <EsportaModal titolo={"Movimenti " + (ctx.proLoco ? "Pro Loco" : "Futsal")} file={"movimenti_" + (ctx.proLoco ? "proloco" : "futsal")} onClose={()=>setExp(false)}
+      iniziali={{q}}
+      viste={[{k:"m", l:"Movimenti",
+        righe: movimenti.map(m => { const a = artById[m.articoloId]; const o = ordini.find(x => x.id === m.ordineId);
+          return {data:m.data||"", tipo:m.tipo||"", articolo:a?a.descrizione:"(articolo rimosso)", categoria:a?(a.categoria||""):"", quantita:(m.tipo==="Scarico"?-1:1)*n(m.quantita),
+            um:a?(a.um||""):"", luogo:ubById[m.ubicazioneId]?ubById[m.ubicazioneId].nome:"", dest:ubById[m.ubicazioneDest]?ubById[m.ubicazioneDest].nome:"",
+            valUn:n(m.valoreUnitario), valore:n(m.valoreUnitario)*n(m.quantita), ordine:o?(o.titolo||o.numero):"", note:m.note||""}; })
+          .sort((x,y) => String(y.data).localeCompare(String(x.data))),
+        colonne:[{k:"data",l:"Data",data:true,w:12},{k:"tipo",l:"Tipo",w:12},{k:"articolo",l:"Articolo",w:36},{k:"categoria",l:"Categoria",def:false,w:16},
+          {k:"quantita",l:"Quantità",num:2},{k:"um",l:"UM",w:8},{k:"luogo",l:"Luogo",w:18},{k:"dest",l:"Destinazione",def:false,w:18},
+          {k:"valUn",l:"Valore unit.",num:4,def:false},{k:"valore",l:"Valore",num:2,somma:true},{k:"ordine",l:"Ordine",def:false,w:22},{k:"note",l:"Note",w:26}],
+        filtri:[{k:"q",l:"Cerca",tipo:"testo",get:r=>[r.articolo,r.note,r.tipo]},{k:"data",l:"Data",tipo:"date",get:r=>r.data},
+          {k:"tipo",l:"Tipo",tipo:"lista",get:r=>r.tipo},{k:"categoria",l:"Categoria",tipo:"lista",get:r=>r.categoria},{k:"luogo",l:"Luogo",tipo:"lista",get:r=>r.luogo}]}]}/>}
     <div className="card">
       {lista.length === 0
         ? <Empty action={<button className="btn gold" onClick={()=>setNuovo(vuoto())}>Registra un movimento</button>}>Nessun movimento registrato.</Empty>
@@ -2527,6 +2694,7 @@ function Cespiti({ctx}){
     toast("File pronto per la contabilità","ok");
   };
   const totale = lista.reduce((s,a) => s + (n(a.cespQta)||1)*(n(a.cespValore)||costoUn(a)), 0);
+  const [exp, setExp] = useState(false);
 
   return <>
     <div className="toolbar">
@@ -2536,8 +2704,18 @@ function Cespiti({ctx}){
         options={altri.map(a=>({v:a.id,l:a.descrizione}))}
         onChange={v=>{ if (v){ set(v,{cespProLoco: !!proLoco, cespUbicazione:""}); toast("Cespite spostato","ok"); } }}/>}
       <button className="btn" onClick={esportaJson}>JSON per contabilità</button>
-      <button className="btn" onClick={esporta}>Esporta Excel</button>
+      <button className="btn" onClick={()=>setExp(true)}>Esporta</button>
     </div>
+    {exp && <EsportaModal titolo={"Cespiti " + (proLoco ? "Pro Loco" : "Futsal")} file={"cespiti_" + (proLoco ? "proloco" : "futsal")} onClose={()=>setExp(false)}
+      viste={[{k:"c", l:"Cespiti",
+        righe: lista.map(a => { const q = n(a.cespQta)||1, vu = n(a.cespValore)||costoUn(a);
+          return {codice:a.codice||"", descrizione:a.descrizione, categoria:a.cespCategoria||"", fornitore:a.fornitore||"", data:a.cespData||"", qta:q, valUn:vu, valore:q*vu,
+            aliquota:n(a.cespAliquota), conto:a.cespConto||"", luogo:ubById[a.cespUbicazione]?ubById[a.cespUbicazione].nome:"", note:a.note||""}; }),
+        colonne:[{k:"codice",l:"Codice",def:false,w:12},{k:"descrizione",l:"Descrizione",w:36},{k:"categoria",l:"Categoria",w:18},{k:"fornitore",l:"Fornitore",def:false,w:18},
+          {k:"data",l:"Acquisto",data:true,w:12},{k:"qta",l:"Qtà",num:0},{k:"valUn",l:"Valore unit.",num:2,def:false},{k:"valore",l:"Valore",num:2,somma:true},
+          {k:"aliquota",l:"Amm. %",num:0,def:false},{k:"conto",l:"Conto",def:false,w:16},{k:"luogo",l:"Luogo",w:18},{k:"note",l:"Note",def:false,w:24}],
+        filtri:[{k:"q",l:"Cerca",tipo:"testo",get:r=>[r.descrizione,r.codice,r.categoria]},{k:"categoria",l:"Categoria",tipo:"lista",get:r=>r.categoria},
+          {k:"luogo",l:"Luogo",tipo:"lista",get:r=>r.luogo},{k:"data",l:"Data acquisto",tipo:"date",get:r=>r.data}]}]}/>}
     <div className="kpis" style={{marginBottom:14}}>
       <div className="kpi acc"><div className="lab">Valore dei cespiti</div><div className="val">{eur(totale,0)}</div><div className="sub">{lista.length} beni</div></div>
     </div>
