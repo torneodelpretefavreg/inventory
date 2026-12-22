@@ -207,6 +207,19 @@ tr.riga-mag td{background:#f6f5f0}
 tr.riga-mag td .cellinput,tr.riga-mag td .num{color:var(--muted)}
 tr.riga-mag td strong.num{text-decoration:line-through;font-weight:500}
 
+/* intestazione dell'ordine: sul telefono si apre e si chiude */
+.ord-sommario{display:none}
+@media(max-width:700px){
+  .solo-mobile.ord-sommario{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;
+    border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer}
+  .ord-toggle{font-size:12.5px;font-weight:600;color:var(--gold);white-space:nowrap}
+  .ord-form.chiuso{display:none}
+  .ord-form{border-top:1px solid var(--line-soft,#ecebe6)}
+  /* le date di iPhone non devono uscire dal riquadro */
+  input[type=date]{min-width:0;width:100%;max-width:100%;box-sizing:border-box;-webkit-appearance:none;appearance:none;text-align:left;display:block}
+  .field,.f{min-width:0}
+}
+
 /* ricerca nel Quadro */
 .cerca-lista{display:grid;gap:6px}
 .cerca-riga{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 10px;border:1px solid var(--line-soft,#ecebe6);border-radius:8px;background:var(--card);text-align:left;width:100%}
@@ -348,7 +361,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.22-4";     // collection Firestore
+const APP_VERSION = "2026.12.22-5";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -1638,6 +1651,8 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
   const [delSelR, setDelSelR] = useState(false);
   const [colOpen, setColOpen] = useState(false);
   const [qR, setQR] = useState("");
+  // sul telefono i dati dell'ordine partono chiusi (se l'ordine ha già righe), così si arriva subito alle righe
+  const [dettagli, setDettagli] = useState(() => !(ordine.righe || []).length);
   const t = ordineTot(ordine);
   const righe = ordine.righe || [];
   const righeVis = qR ? righe.filter(r => byText(qR, r.descrizione, r.categoria, r.fornitore, r.note)) : righe;
@@ -1703,7 +1718,15 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
 
   return <>
     <div className="card" style={{marginBottom:14}}>
-      <div className="body">
+      <button className="ord-sommario solo-mobile" onClick={()=>setDettagli(d=>!d)}>
+        <span>
+          <strong>{ordine.fornitore || "Senza fornitore"}</strong>
+          <span className="small muted"> · {dmy(ordine.data) || "senza data"} · {ordine.stato}</span>
+          <span className="small muted" style={{display:"block"}}>{t.righe + t.righeMag} righe · <strong className="num" style={{color:"var(--ink)"}}>{eur(t.totale)}</strong></span>
+        </span>
+        <span className="ord-toggle">{dettagli ? "Chiudi ▴" : "Dati ordine ▾"}</span>
+      </button>
+      <div className={"body ord-form" + (dettagli ? "" : " chiuso")}>
         <div className="formgrid">
           <Field label="Numero"><Txt value={ordine.numero} onChange={v=>patch({numero:v})}/></Field>
           <Field label="Titolo" style={{gridColumn:"span 2"}}><Txt value={ordine.titolo} onChange={v=>patch({titolo:v})} placeholder="es. Ordine Ghidoni IV 2026"/></Field>
