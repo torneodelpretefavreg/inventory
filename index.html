@@ -330,7 +330,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.22-1";     // collection Firestore
+const APP_VERSION = "2026.12.22-2";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -1004,6 +1004,66 @@ async function valoriBevandePL(){
   }catch(e){ console.warn("valori bevande Pro Loco", e); }
 }
 
+/* Carico a magazzino Futsal (Magazzino TDP) dell'ORDINE VIGILIA 2026, chiesto il 22/12/2026.
+   Le righe vengono collegate agli articoli Futsal già esistenti (CAR_VIG_LINK) o a articoli nuovi (fornitore TOSANO);
+   le scatole della spesa non si caricano. Una tantum; non fa nulla se l'ordine ha già dei carichi. */
+const CAR_VIG_ID = "carico_vigilia_2026_12_22";
+const CAR_VIG_LUOGO = "mv2ejjijbtya0n";
+const CAR_VIG_LINK = {"CAMPARI BITTER 25° LT.1": "mv2ejjik620exy", "GIN MARE 42.7 CL.70": "mu09f8d32rm984", "SCHWEPPES TONICA PET LT.1": "mu09f8d3cy12wt", "RED BULL ENERGY DRINK ML.250": "mu09f8d3cyhagt", "JAGERMEISTER LT.1": "mvkunyvhwt7hix", "BOERO ZUCCHERO CANNA CL.75": "mu09f8d3syg4xa", "TEQUILA LA CHANCLA 35 CL.70": "mu09f8d35e1g9k", "MARTINI ROSSO LT.1": "mu09f8d3zbg1bj", "CANNUCCE COMPOSTABILI NERE X100": "mu09f8d3jo1yju"};
+const CAR_VIG_CAT = {"SUCCO SANTAL PERA LT.1": "Bibite", "BOARIO BABY NAT. X6 ML.500": "Bibite", "NEGRONI STINCO GR.600": "Cucina", "SALAMELLE PREPARAZ. BASE CARNE": "Cucina", "PUNTA DI PETTO BOVINO ADULTO": "Cucina", "GIN LARIOS LT.1": "Alcolici", "SCHWEPPES POMPELMO ROSA LT.1": "Bibite", "FRASASSI GASSATA ML.500 X12": "Bibite", "COCA COLA LT.2 X2": "Bibite", "FERRARI BRUT ASTUCCIATO ML.750": "Vini", "PEPSI COLA LATTINA CL.33": "Bibite", "CA' DI MARI PROSECCO DOC CL.75": "Vini", "LEMONSODA PET LT.1,25": "Bibite", "ROKU GIN 43 CL.70": "Alcolici", "EDGAR SOPPER DRY GIN 40 LT.1": "Alcolici", "COSTINE SUINO": "Cucina", "OROBICA NATURALE PET LT.2": "Bibite", "ROCKFRUIT PASSION FRUIT CL.75": "Sciroppi", "ENDRIZZI BRUT TRENTO DOC NERA CL.75": "Vini", "ACQUA PASUBIO ML.500 X6": "Bibite", "JANOKA VODKA 37.5 LT.1": "Alcolici", "TEQUILA AZUL REPOSADO 0,7 L": "Alcolici"};
+async function caricoVigilia(){
+  if (Store.mode !== "cloud" || !Store.db) return;
+  const col = Store.db.collection(DB_ROOT);
+  const refs = {g: col.doc(CAR_VIG_ID), ord: col.doc("ordini"), art: col.doc("articoli"), mov: col.doc("movimenti"), ub: col.doc("ubicazioni")};
+  try{
+    await Store.db.runTransaction(async tx => {
+      const [g, o, a, m, u] = await Promise.all([tx.get(refs.g), tx.get(refs.ord), tx.get(refs.art), tx.get(refs.mov), tx.get(refs.ub)]);
+      if (g.exists || !o.exists || !a.exists) return;
+      const ordini = o.data().items || [];
+      const i = ordini.findIndex(x => norm(x.titolo) === norm("ORDINE VIGILIA 2026") && norm(x.fornitore) === norm("TOSANO"));
+      if (i < 0) return;
+      const ord = ordini[i];
+      const movimenti = (m.exists && m.data().items) || [];
+      if (movimenti.some(x => x.ordineId === ord.id)) return;
+      const ubic = (u.exists && u.data().items) || [];
+      const luogo = ubic.find(x => x.id === CAR_VIG_LUOGO) || ubic[0];
+      if (!luogo) return;
+      let articoli = [...(a.data().items || [])];
+      const byId = {}; articoli.forEach(x => byId[x.id] = x);
+      const idxL = {}; Object.entries(CAR_VIG_LINK).forEach(([d, id]) => idxL[norm(d)] = id);
+      const idxC = {}; Object.entries(CAR_VIG_CAT).forEach(([d, c]) => idxC[norm(d)] = c);
+      const nuoviA = [], movs = [];
+      const righe = (ord.righe || []).map(r => {
+        const k = norm(r.descrizione);
+        if (/SCATOLA SPESA/i.test(r.descrizione || "") || qtaNetta(r) <= 0) return r;
+        let art = r.articoloId && byId[r.articoloId];
+        if (!art && idxL[k] && byId[idxL[k]]) art = byId[idxL[k]];
+        if (!art){
+          art = {id: uid(), codice: "", descrizione: r.descrizione, fornitore: "TOSANO", categoria: idxC[k] || "Varie", um: r.um || "pz",
+                 prezzo: n(r.prezzo), iva: parseIva(r.iva), contenuto: 1, umBase: r.um || "pz", prezzoVendita: 0, scortaMin: 0,
+                 cespite: false, note: "Creato dall'ordine Vigilia 2026 (Tosano)", attivo: true};
+          byId[art.id] = art; nuoviA.push(art);
+        } else if (n(art.prezzo) === 0){
+          // articolo esistente senza prezzo: prende quello della fattura
+          art = {...art, prezzo: n(r.prezzo), iva: parseIva(r.iva)};
+          byId[art.id] = art; articoli = articoli.map(x => x.id === art.id ? art : x);
+        }
+        movs.push({id: uid(), data: "2026-12-20", tipo: "Carico", articoloId: art.id, quantita: qtaNetta(r), ubicazioneId: luogo.id,
+                   valoreUnitario: n(r.prezzo) * (1 + parseIva(r.iva)), ordineId: ord.id, note: "Ordine " + (ord.numero || "") + " · Vigilia 2026"});
+        return {...r, articoloId: art.id, categoria: r.categoria || art.categoria};
+      });
+      if (!movs.length) return;
+      const nuoviOrd = [...ordini];
+      nuoviOrd[i] = {...ord, righe, stato: "Ricevuto", ricevutoIl: ord.ricevutoIl || "2026-12-20", ubicazioneId: luogo.id};
+      const ts = Date.now();
+      tx.set(refs.art, {items: [...articoli, ...nuoviA], ts});
+      tx.set(refs.mov, {items: [...movs, ...movimenti], ts});
+      tx.set(refs.ord, {items: nuoviOrd, ts});
+      tx.set(refs.g, {fatto: true, carichi: movs.length, nuoviArticoli: nuoviA.length, ts});
+    });
+  }catch(e){ console.warn("carico Vigilia", e); }
+}
+
 /* ============================ LOGO ============================ */
 /* Logo Inventory: etichetta blu con codice a barre, una barra in oro */
 function LogoInventory({size=44, code=true}){
@@ -1046,7 +1106,7 @@ function App(){
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3600);
   }, []);
   useEffect(() => { localStorage.setItem(LS_PREFIX+"tab", tab); }, [tab]);
-  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte); valoriBevandePL(); }, []);
+  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte).then(caricoVigilia); valoriBevandePL(); }, []);
 
   const artById = useMemo(() => Object.fromEntries(articoli.map(a => [a.id, a])), [articoli]);
   const ubById  = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
