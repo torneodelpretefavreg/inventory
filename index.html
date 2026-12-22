@@ -361,7 +361,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.22-5";     // collection Firestore
+const APP_VERSION = "2026.12.22-6";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -1187,6 +1187,45 @@ async function caricoVigilia(){
   }catch(e){ console.warn("carico Vigilia", e); }
 }
 
+/* Listino della Vigilia 2026 nella Marginalità, dal file Analisi_margini_per_Vigilia.xlsx (22/12/2026).
+   Ogni prodotto ha la sua distinta: gli ingredienti presi dagli articoli dell'app (frazione di bottiglia/confezione,
+   resa compresa: dose / contenuto / resa); bicchieri, ghiaccio, limone, Aperol, soda, pizzette e bomboloni
+   non sono in anagrafica e restano come costo stimato dal file (IVA compresa). Quantità stimate = scenario Base.
+   Una tantum; non tocca i prodotti già presenti. */
+const PROD_VIG_ID = "prod_vigilia_2026_12_22";
+const PROD_VIG = [["Vodka tonic / Vodka lemon", "Cocktail", 7, 64, [["A", "JANOKA VODKA 37.5 LT.1", 0.05155, "Vodka (Janoka)", 0.4124], ["A", "LEMONSODA PET LT.1,25", 0.12632, "Lemonsoda", 0.1516], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Coca e rum", "Cocktail", 7, 48, [["A", "DILMOOR RUM DARK ISLA ANTIGUA", 0.05155, "Rum scuro (Dilmoor)", 0.4935], ["A", "COCA COLA LT.2 X2", 0.03947, "Coca Cola", 0.1184], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Rum e pera", "Shot", 3, 16, [["A", "DILMOOR RUM WHITE ISLA ANTIGUA", 0.03093, "Rum bianco (Dilmoor)", 0.2847], ["A", "SUCCO SANTAL PERA LT.1", 0.03158, "Succo pera Santal", 0.0439], ["M", "Bicchierino shot", 1, "pezzo", 0.03]]], ["Gin tonic / Gin lemon", "Cocktail", 7, 145, [["A", "GIN LARIOS LT.1", 0.05155, "Gin base (Larios / Edgar Sopper)", 0.5995], ["A", "TONICA 1L SCHWEPPES", 0.15789, "Tonica Schweppes", 0.1737], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Paloma", "Cocktail", 7, 8, [["A", "TEQUILA CHANCLA", 0.07364, "Tequila Chancla", 0.6259], ["A", "SCHWEPPES POMPELMO ROSA LT.1", 0.15789, "Soda pompelmo", 0.1579], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Acqua", "Analcolici", 1, 32, [["A", "BOARIO BABY NAT. X6 ML.500", 0.16667, "Acqua 0,5 L", 0.1442]]], ["Tequila sale e limone", "Shot", 3, 32, [["A", "TEQUILA CHANCLA", 0.04418, "Tequila Chancla", 0.3756], ["M", "Limone a fette", 1, "fetta", 0.05], ["M", "Bicchierino shot", 1, "pezzo", 0.03]]], ["Negroni sbagliato", "Cocktail", 7, 8, [["A", "CAMPARI BITTER", 0.03093, "Campari bitter", 0.5289], ["A", "VERMOUTH MARTINI ROSSO 1L", 0.03093, "Vermouth rosso Martini", 0.2629], ["A", "CA' DI MARI PROSECCO DOC CL.75", 0.04, "Prosecco DOC (Ca' dei Mari)", 0.146], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Americano", "Cocktail", 7, 8, [["A", "CAMPARI BITTER", 0.03093, "Campari bitter", 0.5289], ["A", "VERMOUTH MARTINI ROSSO 1L", 0.03093, "Vermouth rosso Martini", 0.2629], ["M", "Soda sifon", 60, "ml", 0.1747], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["4 bianchi maracuja", "Cocktail", 7, 32, [["A", "GIN LARIOS LT.1", 0.01546, "Gin base (Larios / Edgar Sopper)", 0.1798], ["A", "JANOKA VODKA 37.5 LT.1", 0.01546, "Vodka (Janoka)", 0.1237], ["A", "DILMOOR RUM WHITE ISLA ANTIGUA", 0.01546, "Rum bianco (Dilmoor)", 0.1424], ["A", "TEQUILA CHANCLA", 0.02209, "Tequila Chancla", 0.1878], ["A", "ROCKFRUIT PASSION FRUIT CL.75", 0.02807, "Sciroppo maracuja", 0.2105], ["A", "SCIROPPO BOERO ZUCCHERO LIQUIDO CL75", 0.01404, "Sciroppo zucchero", 0.0604], ["A", "LEMONSODA PET LT.1,25", 0.08421, "Lemonsoda", 0.1011], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Pepsi", "Analcolici", 2.5, 8, [["A", "PEPSI COLA LATTINA CL.33", 1.0, "Pepsi lattina", 0.45]]], ["Shot Jägermeister", "Shot", 3, 40, [["A", "JÄGERMEISTER 1L", 0.03093, "Jägermeister", 0.5103], ["M", "Bicchierino shot", 1, "pezzo", 0.03]]], ["Negroni", "Cocktail", 7, 8, [["A", "GIN LARIOS LT.1", 0.03093, "Gin base (Larios / Edgar Sopper)", 0.3597], ["A", "CAMPARI BITTER", 0.03093, "Campari bitter", 0.5289], ["A", "VERMOUTH MARTINI ROSSO 1L", 0.03093, "Vermouth rosso Martini", 0.2629], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Gin Roku", "Premium", 10, 12, [["A", "ROKU GIN 43 CL.70", 0.07364, "Gin Roku", 1.7599], ["A", "TONICA 1L SCHWEPPES", 0.15789, "Tonica Schweppes", 0.1737], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Calice prosecco", "Vino", 3, 32, [["A", "CA' DI MARI PROSECCO DOC CL.75", 0.16667, "Prosecco DOC (Ca' dei Mari)", 0.6083], ["M", "Bicchiere cocktail", 1, "pezzo", 0.0781]]], ["Prosecco bottiglia", "Bottiglia", 15, 8, [["A", "CA' DI MARI PROSECCO DOC CL.75", 1.0, "Prosecco DOC (Ca' dei Mari)", 3.65]]], ["Vodka Redbull", "Cocktail", 7, 64, [["A", "JANOKA VODKA 37.5 LT.1", 0.05155, "Vodka (Janoka)", 0.4124], ["A", "RED BULL LATTINA 25CL", 1.0, "Red Bull", 1.2], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Gin Mare", "Premium", 10, 12, [["A", "GIN MARE CL70", 0.07364, "Gin Mare", 2.4227], ["A", "TONICA 1L SCHWEPPES", 0.15789, "Tonica Schweppes", 0.1737], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Jägerbomb", "Cocktail", 7, 48, [["A", "JÄGERMEISTER 1L", 0.04124, "Jägermeister", 0.6804], ["A", "RED BULL LATTINA 25CL", 1.0, "Red Bull", 1.2], ["M", "Bicchiere cocktail", 1, "pezzo", 0.0781], ["M", "Bicchierino shot", 1, "pezzo", 0.03]]], ["Aperol spritz", "Cocktail", 5, 24, [["M", "Aperol", 60, "ml", 0.9155], ["A", "CA' DI MARI PROSECCO DOC CL.75", 0.12, "Prosecco DOC (Ca' dei Mari)", 0.438], ["M", "Soda sifon", 30, "ml", 0.0873], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Red Bull", "Analcolici", 3.5, 16, [["A", "RED BULL LATTINA 25CL", 1.0, "Red Bull", 1.2]]], ["Campari spritz", "Cocktail", 5, 24, [["A", "CAMPARI BITTER", 0.06186, "Campari bitter", 1.0577], ["A", "CA' DI MARI PROSECCO DOC CL.75", 0.12, "Prosecco DOC (Ca' dei Mari)", 0.438], ["M", "Soda sifon", 30, "ml", 0.0873], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Birra", "Birra", 5, 81, [["A", "BIRRA PAULANER LAGER HELL FUSTO 30L", 0.01481, "Birra Paulaner fusto", 1.7278], ["M", "Bicchiere birra", 1, "pezzo", 0.0732]]], ["Campari e vino", "Cocktail", 3, 8, [["A", "CAMPARI BITTER", 0.03093, "Campari bitter", 0.5289], ["A", "CA' DI MARI PROSECCO DOC CL.75", 0.13333, "Prosecco DOC (Ca' dei Mari)", 0.4867], ["M", "Bicchiere cocktail e cannuccia", 1, "pezzo", 0.098], ["M", "Ghiaccio", 100, "g", 0.0667]]], ["Calice Trento DOC", "Vino", 5, 16, [["A", "FERRARI BRUT ASTUCCIATO ML.750", 0.16667, "Trento DOC", 2.2772], ["M", "Bicchiere cocktail", 1, "pezzo", 0.0781]]], ["Trento DOC bottiglia", "Bottiglia", 25, 8, [["A", "FERRARI BRUT ASTUCCIATO ML.750", 1.0, "Trento DOC", 13.6633]]], ["Pizzette", "Cibo", 2, 0, [["M", "Pizzetta", 1, "pezzo", 0.5]]], ["Bomboloni", "Cibo", 2, 0, [["M", "Bombolone", 1, "pezzo", 0.6]]]];
+async function prodottiVigilia(){
+  if (Store.mode !== "cloud" || !Store.db) return;
+  const col = Store.db.collection(DB_ROOT);
+  const refs = {g: col.doc(PROD_VIG_ID), pr: col.doc("prodotti"), art: col.doc("articoli")};
+  try{
+    await Store.db.runTransaction(async tx => {
+      const [g, pr, a] = await Promise.all([tx.get(refs.g), tx.get(refs.pr), tx.get(refs.art)]);
+      if (g.exists || !a.exists) return;
+      const prodotti = (pr.exists && pr.data().items) || [];
+      const idx = {}; (a.data().items || []).forEach(x => idx[norm(x.descrizione)] = x);
+      let stimati = 0;
+      const nuovi = PROD_VIG.filter(([nome]) => !prodotti.some(x => norm(x.nome) === norm(nome) && /vigilia/i.test(x.categoria || "")))
+        .map(([nome, cat, prezzo, pezzi, comp]) => ({
+          id: uid(), nome, categoria: "Vigilia · " + cat, prezzoVendita: prezzo, ivaVendita: 0, stima: pezzi || 0,
+          note: "Listino Vigilia 2026, dal file Analisi margini per Vigilia",
+          componenti: comp.map(([tipo, cosa, q, extra, costoFile]) => {
+            const art = tipo === "A" ? idx[norm(cosa)] : null;
+            if (art && costoUn(art) > 0) return {id: uid(), articoloId: art.id, descrizione: art.descrizione, qta: q, costoManuale: null};
+            stimati++;
+            const nomeIng = tipo === "A" ? extra : cosa;
+            const dose = tipo === "A" ? 1 : q;
+            return {id: uid(), articoloId: "", descrizione: nomeIng + (tipo === "A" ? "" : " (" + extra + ")") + " · stima", qta: dose, costoManuale: costoFile};
+          })
+        }));
+      if (!nuovi.length) return;
+      const ts = Date.now();
+      tx.set(refs.pr, {items: [...prodotti, ...nuovi], ts});
+      tx.set(refs.g, {fatto: true, prodotti: nuovi.length, componentiStimati: stimati, ts});
+    });
+  }catch(e){ console.warn("prodotti Vigilia", e); }
+}
+
 /* ============================ LOGO ============================ */
 /* Logo Inventory: etichetta blu con codice a barre, una barra in oro */
 function LogoInventory({size=44, code=true}){
@@ -1229,7 +1268,7 @@ function App(){
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3600);
   }, []);
   useEffect(() => { localStorage.setItem(LS_PREFIX+"tab", tab); }, [tab]);
-  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte).then(caricoVigilia); valoriBevandePL(); }, []);
+  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte).then(caricoVigilia).then(prodottiVigilia); valoriBevandePL(); }, []);
 
   const artById = useMemo(() => Object.fromEntries(articoli.map(a => [a.id, a])), [articoli]);
   const ubById  = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
