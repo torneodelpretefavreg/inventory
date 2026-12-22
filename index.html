@@ -207,6 +207,15 @@ tr.riga-mag td{background:#f6f5f0}
 tr.riga-mag td .cellinput,tr.riga-mag td .num{color:var(--muted)}
 tr.riga-mag td strong.num{text-decoration:line-through;font-weight:500}
 
+/* ricerca nel Quadro */
+.cerca-lista{display:grid;gap:6px}
+.cerca-riga{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 10px;border:1px solid var(--line-soft,#ecebe6);border-radius:8px;background:var(--card);text-align:left;width:100%}
+.cerca-lista .cerca-btn{cursor:pointer;font:inherit;color:inherit;justify-self:stretch;box-sizing:border-box;text-align:left;background:var(--card);appearance:none;-webkit-appearance:none}
+.cerca-btn:hover{border-color:var(--gold)}
+.cerca-giac{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.search.sm{max-width:220px;flex:0 1 220px}
+@media(max-width:700px){.cerca-riga{flex-direction:column;align-items:flex-start}.cerca-giac{justify-content:flex-start}.search.sm{max-width:none;flex:1 1 100%}}
+
 /* finestra esporta */
 .exp-sez{margin-bottom:14px}
 .exp-tit{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;display:flex;gap:8px;align-items:center}
@@ -339,7 +348,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.22-3";     // collection Firestore
+const APP_VERSION = "2026.12.22-4";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -1277,6 +1286,57 @@ function Top({title, hint, children}){
 }
 
 /* ============================ DASHBOARD ============================ */
+/* Ricerca nel Quadro: un articolo in anagrafica, nei due magazzini e negli ordini */
+function CercaOvunque({ctx}){
+  const {ordini, articoli, movimenti, plMovimenti, setTab} = ctx;
+  const [q, setQ] = useState("");
+  const k = q.trim();
+  const ris = useMemo(() => {
+    if (k.length < 2) return null;
+    const gF = giacenzeMap(movimenti), gP = giacenzeMap(plMovimenti || []);
+    const somma = (g, id) => Object.entries(g).filter(([x]) => x.startsWith(id + "|")).reduce((s, [, v]) => s + v, 0);
+    const arts = articoli.filter(a => byText(k, a.descrizione, a.codice, a.categoria, a.fornitore)).slice(0, 25).map(a => ({a, f: somma(gF, a.id), p: somma(gP, a.id)}));
+    const ords = ordini.map(o => ({o, r: (o.righe || []).filter(r => byText(k, r.descrizione, r.categoria))}))
+      .filter(x => x.r.length || byText(k, x.o.titolo, x.o.numero, x.o.fornitore, x.o.evento)).slice(0, 15);
+    return {arts, ords};
+  }, [k, articoli, ordini, movimenti, plMovimenti]);
+  const apriOrdine = id => {
+    try{
+      const ids = JSON.parse(localStorage.getItem(LS_PREFIX+"openOrd") || "[]");
+      localStorage.setItem(LS_PREFIX+"openOrd", JSON.stringify(ids.includes(id) ? ids : [...ids, id]));
+      localStorage.setItem(LS_PREFIX+"apriOrd", id);
+    }catch(e){}
+    setTab("ordini");
+  };
+  return <div className="card" style={{marginBottom:16}}>
+    <div className="body" style={{paddingBottom: ris ? 6 : undefined}}>
+      <div className="search" style={{maxWidth:"none"}}><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca un articolo in magazzini e ordini (es. gin mare, gazebo)…"/></div>
+    </div>
+    {ris && (ris.arts.length + ris.ords.length === 0
+      ? <div className="body small muted" style={{paddingTop:0}}>Niente trovato per “{k}”.</div>
+      : <div className="body" style={{paddingTop:0}}>
+        {ris.arts.length > 0 && <>
+          <div className="exp-tit" style={{marginTop:6}}>Articoli e giacenze</div>
+          <div className="cerca-lista">{ris.arts.map(({a, f, p}) => <div key={a.id} className="cerca-riga">
+            <div><strong>{a.descrizione}</strong><div className="small muted">{[a.categoria, a.fornitore].filter(Boolean).join(" · ") || "—"}</div></div>
+            <div className="cerca-giac">
+              <span className={"tag " + (Math.abs(f) > 0.0001 ? "g" : "")}>Futsal {num(f, 2)} {a.um || ""}</span>
+              <span className={"tag " + (Math.abs(p) > 0.0001 ? "g" : "")}>Pro Loco {num(p, 2)} {a.um || ""}</span>
+            </div>
+          </div>)}</div>
+        </>}
+        {ris.ords.length > 0 && <>
+          <div className="exp-tit" style={{marginTop:12}}>Ordini</div>
+          <div className="cerca-lista">{ris.ords.map(({o, r}) => <button key={o.id} className="cerca-riga cerca-btn" onClick={() => apriOrdine(o.id)}>
+            <div><strong>{o.titolo || o.numero}</strong><div className="small muted">{[o.fornitore, dmy(o.data), o.stato].filter(Boolean).join(" · ")}</div>
+              {r.length > 0 && <div className="small" style={{color:"var(--gold)",fontWeight:500,marginTop:2}}>{r.slice(0,3).map(x => x.descrizione + " ×" + num(n(x.quantita),2)).join(" · ")}{r.length > 3 ? " · +" + (r.length-3) : ""}</div>}</div>
+            <span className="small" style={{fontWeight:600,color:"var(--gold)",whiteSpace:"nowrap"}}>Apri →</span>
+          </button>)}</div>
+        </>}
+      </div>)}
+  </div>;
+}
+
 function Dashboard({ctx}){
   const {ordini, articoli, prodotti, movimenti, artById, setTab} = ctx;
   const aperti = ordini.filter(o => !["Ricevuto","Annullato"].includes(o.stato));
@@ -1311,6 +1371,7 @@ function Dashboard({ctx}){
     <Top title="Quadro generale" hint={dmy(today())}>
       <button className="btn" onClick={()=>setTab("ordini")}>Vai agli ordini</button>
     </Top>
+    <div className="wrap" style={{paddingBottom:0}}><CercaOvunque ctx={ctx}/></div>
     <div className="wrap grid" style={{gap:16}}>
       <div className="kpis">
         <div className="kpi acc"><div className="lab">Ordini in corso</div><div className="val">{aperti.length}</div><div className="sub">{eur(valAperti)} da ricevere</div></div>
@@ -1391,7 +1452,8 @@ function rigaDaArticolo(a){
 function Ordini({ctx}){
   const {ordini, setOrdini, toast} = ctx;
   const [openIds, setOpenIds] = useState(() => { try{ return JSON.parse(localStorage.getItem(LS_PREFIX+"openOrd") || "[]"); }catch(e){ return []; } });
-  const [activeId, setActiveId] = useState(null);
+  // un ordine aperto da un'altra pagina (ricerca nel Quadro) arriva qui una volta sola
+  const [activeId, setActiveId] = useState(() => { const a = localStorage.getItem(LS_PREFIX+"apriOrd"); if (a) localStorage.removeItem(LS_PREFIX+"apriOrd"); return a || null; });
   const [q, setQ] = useState("");
   const [filtroStato, setFiltroStato] = useState("");
   const [expO, setExpO] = useState(false);
@@ -1413,7 +1475,9 @@ function Ordini({ctx}){
     setOrdini(l => [c, ...l]); open(c.id); toast("Ordine duplicato","ok");
   };
 
-  const lista = ordini.filter(o => byText(q, o.titolo, o.numero, o.fornitore, o.evento) && (!filtroStato || o.stato === filtroStato));
+  // la ricerca guarda anche dentro le righe: si trova un ordine cercando un articolo
+  const righeTrovate = o => q ? (o.righe||[]).filter(r => byText(q, r.descrizione, r.categoria, r.note)) : [];
+  const lista = ordini.filter(o => (byText(q, o.titolo, o.numero, o.fornitore, o.evento) || righeTrovate(o).length > 0) && (!filtroStato || o.stato === filtroStato));
   const attivo = ordini.find(o => o.id === activeId);
   const openOrds = openIds.map(id => ordini.find(o => o.id === id)).filter(Boolean);
 
@@ -1458,7 +1522,7 @@ function Ordini({ctx}){
         ? <OrdineEditor key={attivo.id} ordine={attivo} patch={p => patch(attivo.id, p)} ctx={ctx} onClose={()=>close(attivo.id)}/>
         : <>
           <div className="toolbar">
-            <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca per titolo, numero, fornitore…"/></div>
+            <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca ordine o articolo (es. gin mare)…"/></div>
             <Sel value={filtroStato} onChange={setFiltroStato} options={STATI} placeholder="Tutti gli stati" style={{width:150}}/>
             <div className="spacer"/>
             {selO.length > 0 && <>
@@ -1489,7 +1553,9 @@ function Ordini({ctx}){
                       onChange={e=>setSelO(e.target.checked ? [...selO, o.id] : selO.filter(id => id !== o.id))}/>
                   </td>
                   <td className="num">{o.numero}</td>
-                  <td><strong>{o.titolo || "—"}</strong></td>
+                  <td><strong>{o.titolo || "—"}</strong>
+                    {righeTrovate(o).length > 0 && <div className="small" style={{color:"var(--gold)",marginTop:2,fontWeight:500}}>
+                      {righeTrovate(o).slice(0,3).map(r => r.descrizione + " ×" + num(n(r.quantita),2)).join(" · ")}{righeTrovate(o).length > 3 ? " · +" + (righeTrovate(o).length-3) : ""}</div>}</td>
                   <td>{o.fornitore || "—"}</td>
                   <td className="small">{o.evento || "—"}</td>
                   <td className="num">{dmy(o.data)}</td>
@@ -1571,8 +1637,10 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
   const [selR, setSelR] = useState([]);
   const [delSelR, setDelSelR] = useState(false);
   const [colOpen, setColOpen] = useState(false);
+  const [qR, setQR] = useState("");
   const t = ordineTot(ordine);
   const righe = ordine.righe || [];
+  const righeVis = qR ? righe.filter(r => byText(qR, r.descrizione, r.categoria, r.fornitore, r.note)) : righe;
   const setRighe = f => patch({righe: typeof f === "function" ? f(righe) : f});
   const setRiga = (id, p) => setRighe(rs => rs.map(r => r.id === id ? {...r, ...p} : r));
 
@@ -1664,6 +1732,8 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
           <button className="btn sm" onClick={()=>setSelR([])}>Deseleziona</button>
           <button className="btn sm danger" onClick={()=>setDelSelR(true)}>Elimina selezionate</button>
         </>}
+        <div className="search sm"><input value={qR} onChange={e=>setQR(e.target.value)} placeholder="Cerca nelle righe…"/></div>
+        {qR && <span className="small muted">{righeVis.length} di {righe.length}</span>}
         <button className="btn sm" onClick={addVuota}>+ Riga</button>
         <button className="btn sm" onClick={()=>setColOpen(true)}>Colonne</button>
         <button className="btn sm" title="Mostra le colonne per registrare i resi" onClick={()=>patch({colonne:{...(ordine.colonne||{}), reso:true, qtaNetta:true, costoLordo:true, costoReso:true}})}>Resi</button>
@@ -1701,7 +1771,7 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
               {colCustom.map(cc => <th key={cc.id} className={cc.tipo==="numero"?"t-right":""} style={{minWidth:110}}>{cc.nome}</th>)}
               <th style={{width:58}}></th>
             </tr></thead>
-            <tbody>{righe.map((r,i) => <tr key={r.id} className={tuttoDaMag(r) ? "riga-mag" : ""} style={selR.includes(r.id)?{background:"var(--gold-soft)"}:null}>
+            <tbody>{righeVis.map((r,i) => <tr key={r.id} className={tuttoDaMag(r) ? "riga-mag" : ""} style={selR.includes(r.id)?{background:"var(--gold-soft)"}:null}>
               <td className="t-center">
                 <input type="checkbox" style={{width:"auto"}} checked={selR.includes(r.id)}
                   onChange={e=>setSelR(e.target.checked ? [...selR, r.id] : selR.filter(id => id !== r.id))}/>
@@ -2638,6 +2708,8 @@ function Movimenti({ctx}){
 function Luoghi({ctx}){
   const {ubicazioni, setUbicazioni, movimenti, artById, toast} = ctx;
   const [del, setDel] = useState(null);
+  const [q, setQ] = useState("");
+  const luoghiVis = ubicazioni.filter(u => byText(q, u.nome, u.tipo, u.indirizzo, u.responsabile, u.note));
   const gm = giacenzeMap(movimenti);
   const valore = uId => Object.entries(gm).filter(([k]) => k.endsWith("|"+uId))
     .reduce((s,[k,q]) => { const a = artById[k.split("|")[0]]; return s + (a ? costoUn(a)*q : 0); }, 0);
@@ -2645,6 +2717,7 @@ function Luoghi({ctx}){
 
   return <>
     <div className="toolbar">
+      <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca luogo…"/></div>
       <span className="small muted">I luoghi di stoccaggio si usano nei carichi, negli inventari e nei trasferimenti.</span>
       <div className="spacer"/>
       <button className="btn gold" onClick={()=>setUbicazioni(l => [...l, {id:uid(), nome:"Nuovo luogo", tipo:"Magazzino", indirizzo:"", responsabile:"", note:""}])}>Nuovo luogo</button>
@@ -2655,7 +2728,7 @@ function Luoghi({ctx}){
         : <table>
           <thead><tr><th style={{minWidth:180}}>Nome</th><th style={{width:150}}>Tipo</th><th>Indirizzo</th><th style={{minWidth:130}}>Responsabile</th><th>Note</th>
             <th className="t-right" style={{width:120}}>Valore stoccato</th><th style={{width:40}}></th></tr></thead>
-          <tbody>{ubicazioni.map(u => <tr key={u.id}>
+          <tbody>{luoghiVis.map(u => <tr key={u.id}>
             <td><input className="cellinput" value={u.nome||""} onChange={e=>set(u.id,{nome:e.target.value})}/></td>
             <td><input className="cellinput" list="tipo-ub" value={u.tipo||""} onChange={e=>set(u.id,{tipo:e.target.value})}/></td>
             <td><input className="cellinput" value={u.indirizzo||""} onChange={e=>set(u.id,{indirizzo:e.target.value})}/></td>
@@ -2695,9 +2768,12 @@ function Cespiti({ctx}){
   };
   const totale = lista.reduce((s,a) => s + (n(a.cespQta)||1)*(n(a.cespValore)||costoUn(a)), 0);
   const [exp, setExp] = useState(false);
+  const [q, setQ] = useState("");
+  const listaVis = lista.filter(a => byText(q, a.descrizione, a.codice, a.cespCategoria, a.fornitore, ubById[a.cespUbicazione] ? ubById[a.cespUbicazione].nome : ""));
 
   return <>
     <div className="toolbar">
+      <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca cespite…"/></div>
       <span className="small muted">Sono cespiti gli articoli con la spunta “Cespite” in anagrafica: attrezzature, frigoriferi, spillatori, gazebo.</span>
       <div className="spacer"/>
       {altri.length > 0 && <Sel value="" placeholder={proLoco ? "Sposta qui un cespite…" : "Riprendi un cespite dalla Pro Loco…"} style={{width:230}}
@@ -2727,7 +2803,7 @@ function Cespiti({ctx}){
             <th className="t-right" style={{width:76}}>Qtà</th><th className="t-right" style={{width:110}}>Valore unit.</th>
             <th className="t-right" style={{width:110}}>Valore</th><th className="t-right" style={{width:90}}>Aliquota</th>
             <th style={{width:120}}>Conto</th><th style={{minWidth:140}}>Luogo</th></tr></thead>
-          <tbody>{lista.map(a => { const vu = n(a.cespValore)||costoUn(a); const qt = n(a.cespQta)||1; return <tr key={a.id}>
+          <tbody>{listaVis.map(a => { const vu = n(a.cespValore)||costoUn(a); const qt = n(a.cespQta)||1; return <tr key={a.id}>
             <td>{a.descrizione}{proLoco && <button className="icobtn" title="Riporta al magazzino principale" style={{marginLeft:6}} onClick={()=>{ set(a.id,{cespProLoco:false, cespUbicazione:""}); toast("Cespite riportato al magazzino principale"); }}>↩</button>}</td>
             <td><input className="cellinput" list="cesp-cat" value={a.cespCategoria||""} onChange={e=>set(a.id,{cespCategoria:e.target.value})}/></td>
             <td><input type="date" className="cellinput" value={a.cespData||""} onChange={e=>set(a.id,{cespData:e.target.value})}/></td>
@@ -2786,20 +2862,24 @@ function Setup({ctx}){
   const svuota = () => { [ "articoli","fornitori","ordini","prodotti","ubicazioni","movimenti","pl_ubicazioni","pl_movimenti" ].forEach(k => Store.save(k, []));
     setArticoli([]); setFornitori([]); setOrdini([]); setProdotti([]); setUbicazioni([]); setMovimenti([]); setPlUbicazioni([]); setPlMovimenti([]); toast("Dati azzerati"); };
 
+  const [qF, setQF] = useState("");
+  const fornVis = fornitori.filter(f => byText(qF, f.nome, f.referente, f.email, f.telefono, f.note));
   return <>
     <Top title="Impostazioni" hint="Fornitori, sincronizzazione e dati">
       {mode==="cloud" && <button className="btn" onClick={esci}>Esci</button>}
     </Top>
     <div className="wrap grid" style={{gap:16, maxWidth:1000}}>
       <div className="card">
-        <header><h3>Fornitori</h3><div className="spacer"/>
+        <header><h3>Fornitori</h3>
+          <div className="search sm"><input value={qF} onChange={e=>setQF(e.target.value)} placeholder="Cerca fornitore…"/></div>
+          <div className="spacer"/>
           <button className="btn sm gold" onClick={()=>setFornitori(l => [...l, {id:uid(), nome:"Nuovo fornitore", referente:"", email:"", telefono:"", note:""}])}>Aggiungi</button>
         </header>
         {fornitori.length === 0
           ? <Empty>Nessun fornitore in rubrica.</Empty>
           : <table>
             <thead><tr><th>Nome</th><th>Referente</th><th>Email</th><th>Telefono</th><th>Note</th><th style={{width:40}}></th></tr></thead>
-            <tbody>{fornitori.map(f => <tr key={f.id}>
+            <tbody>{fornVis.map(f => <tr key={f.id}>
               {["nome","referente","email","telefono","note"].map(k =>
                 <td key={k}><input className="cellinput" value={f[k]||""} onChange={e=>setFornitori(l => l.map(x => x.id===f.id?{...x,[k]:e.target.value}:x))}/></td>)}
               <td className="t-right"><button className="icobtn del" onClick={()=>setFornitori(l => l.filter(x => x.id !== f.id))}>🗑</button></td>
@@ -2868,7 +2948,7 @@ function etichettaTabelle(){
   document.querySelectorAll("#root table").forEach(t => {
     const heads = [...t.querySelectorAll("thead th")].map(th => th.textContent.trim());
     // colonna "titolo" della scheda: quella del nome, altrimenti la prima con intestazione
-    let tIdx = heads.findIndex(h => /^(articolo|prodotto|nome|bene|descrizione|fornitore)$/i.test(h));
+    let tIdx = heads.findIndex(h => /^(articolo|prodotto|nome|titolo|bene|descrizione|fornitore)$/i.test(h));
     if (tIdx < 0) tIdx = heads.findIndex(h => h !== "");
     // tabelle con molti campi modificabili: sul telefono le righe partono chiuse (si aprono toccandole)
     const r0 = t.querySelector("tbody tr");
