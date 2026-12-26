@@ -249,6 +249,14 @@ tr.riga-mag td strong.num{text-decoration:line-through;font-weight:500}
 .search.sm{max-width:220px;flex:0 1 220px}
 @media(max-width:700px){.cerca-riga{flex-direction:column;align-items:flex-start}.cerca-giac{justify-content:flex-start}.search.sm{max-width:none;flex:1 1 100%}}
 
+/* gestione magazzini */
+.mag-lista{display:grid;gap:12px}
+.mag-riga{display:flex;gap:14px;align-items:center;padding:14px;border:1px solid var(--line);border-radius:14px;background:#fafbfd}
+.mag-icone{display:grid;grid-template-columns:repeat(3,36px);gap:6px}
+.mag-ico{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.mag-ico.on{background:var(--ink);border-color:var(--ink);color:var(--gold)}
+@media(max-width:700px){.mag-riga{flex-direction:column;align-items:stretch}.mag-icone{grid-template-columns:repeat(6,36px)}}
+
 /* finestra esporta */
 .exp-sez{margin-bottom:14px}
 .exp-tit{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;display:flex;gap:8px;align-items:center}
@@ -338,6 +346,8 @@ tr.riga-mag td strong.num{text-decoration:line-through;font-weight:500}
   table:not([data-compatta]) tbody tr > td:first-child[data-label=""]{position:absolute;top:14px;right:14px;grid-column:auto}
   table:not([data-compatta]) tbody td[data-title]::before,table:not([data-compatta]) tbody td[data-label=""]::before{display:none}
   table:not([data-compatta]) tbody td[data-title]{font-size:16px}
+  .mm-tab tbody td[data-label=""]{position:absolute;top:16px;right:8px;grid-column:auto}
+  .mm-tab tbody td[data-title]{padding-right:44px}
   tbody tr.riga-mag{background:#f6f7f9}
   tbody tr.riga-mag td{background:transparent}
   td input:not([type=checkbox]),td select,td .cellinput{padding:7px 9px}
@@ -390,7 +400,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.26-2";     // collection Firestore
+const APP_VERSION = "2026.12.26-3";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -1328,16 +1338,23 @@ function App(){
   }, [fornitori, articoli]);
   const categorie = useMemo(() => [...new Set(articoli.map(a => a.categoria).filter(Boolean))].sort(), [articoli]);
 
+  // elenco dei magazzini (nome, descrizione, icona): finché non viene modificato valgono Futsal e Pro Loco
+  const [magSalvati, setMagSalvati] = useColl("magazzini", []);
+  const magList = magSalvati.length ? magSalvati : MAG_DEFAULT;
+  const setMagList = f => setMagSalvati(typeof f === "function" ? f(magList) : f);
+  const nomeMag = id => (magList.find(m => m.id === id) || {}).nome || id;
   const ctx = {
     articoli, setArticoli, fornitori, setFornitori, ordini, setOrdini, prodotti, setProdotti,
     ubicazioni, setUbicazioni, movimenti, setMovimenti,
     plUbicazioni, setPlUbicazioni, plMovimenti, setPlMovimenti,
-    artById, ubById, fornNomi, categorie, toast, mode, setTab
+    artById, ubById, fornNomi, categorie, toast, mode, setTab,
+    magList, setMagList, nomeMag, magId: "futsal", magNome: nomeMag("futsal"), secondario: false
   };
 
   const plUbById = useMemo(() => Object.fromEntries(plUbicazioni.map(u => [u.id, u])), [plUbicazioni]);
   const ctxProLoco = {...ctx, ubicazioni: plUbicazioni, setUbicazioni: setPlUbicazioni,
-    movimenti: plMovimenti, setMovimenti: setPlMovimenti, ubById: plUbById, proLoco: true};
+    movimenti: plMovimenti, setMovimenti: setPlMovimenti, ubById: plUbById, proLoco: true,
+    magId: "proloco", magNome: nomeMag("proloco"), secondario: true};
 
   const current = NAV.find(x => x.k === tab) || NAV[0];
 
@@ -2522,48 +2539,124 @@ function Distinta({prodotto, set, ctx, onClose}){
 /* ============================ MAGAZZINO ============================ */
 const TIPI_MOV = ["Carico","Scarico","Rettifica","Trasferimento"];
 
-/* Ingresso del magazzino: due strade, Futsal e Pro Loco */
+/* ============================ MAGAZZINI ============================ */
+/* Futsal usa le raccolte "ubicazioni"/"movimenti", Pro Loco "pl_…", i magazzini aggiunti "mg_<id>_…" */
+const MAG_DEFAULT = [
+  {id:"futsal",  nome:"Futsal",   desc:"Bar, cucina e attrezzature del Futsal Fabbrico",  icona:"palla",     prefix:""},
+  {id:"proloco", nome:"Pro Loco", desc:"Materiale, attrezzature e scorte della Pro Loco", icona:"municipio", prefix:"pl_"}
+];
+const MAG_ICONE = ["palla","municipio","magazzino","articoli","ordini","dashboard"];
+const magDi = a => a.cespMag || (a.cespProLoco ? "proloco" : "futsal");
+
+function infoMag(c){
+  const gm = giacenzeMap(c.movimenti);
+  const pos = Object.entries(gm).filter(([k,q]) => Math.abs(q) > 0.0001 && c.artById[k.split("|")[0]]);
+  const val = pos.reduce((s,[k,q]) => s + costoUn(c.artById[k.split("|")[0]])*q, 0);
+  return {pos: pos.length, val, luoghi: c.ubicazioni.length};
+}
+function StradaVista({m, c, onClick}){
+  const i = infoMag(c);
+  return <button className="strada" onClick={onClick}>
+    <span className="strada-ico"><Ico n={m.icona || "magazzino"} size={26}/></span>
+    <span className="strada-tit">{m.nome}</span>
+    {m.desc && <span className="strada-desc">{m.desc}</span>}
+    <span className="strada-dati">
+      <span><b>{i.pos}</b> articoli in giacenza</span>
+      <span><b>{i.luoghi}</b> {i.luoghi === 1 ? "luogo" : "luoghi"}</span>
+      {i.val > 0 && <span><b>{eur(i.val,0)}</b> di valore</span>}
+    </span>
+    <span className="strada-go">Apri</span>
+  </button>;
+}
+function StradaExtra({m, ctx, onClick}){
+  const [ubicazioni] = useColl(m.prefix + "ubicazioni", []);
+  const [movimenti] = useColl(m.prefix + "movimenti", []);
+  return <StradaVista m={m} c={{...ctx, ubicazioni, movimenti}} onClick={onClick}/>;
+}
+function MagazzinoExtra({m, ctx, ...props}){
+  const [ubicazioni, setUbicazioni] = useColl(m.prefix + "ubicazioni", []);
+  const [movimenti, setMovimenti] = useColl(m.prefix + "movimenti", []);
+  const ubById = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
+  const c = {...ctx, ubicazioni, setUbicazioni, movimenti, setMovimenti, ubById, proLoco: false, magId: m.id, magNome: m.nome, secondario: true};
+  return <Magazzino ctx={c} {...props}/>;
+}
+
 function MagazzinoScelta({ctx, ctxProLoco}){
   const [quale, setQuale] = useState(null);
-  if (quale === "futsal")  return <Magazzino ctx={ctx} title="Magazzino Futsal" onBack={()=>setQuale(null)} altro={["Pro Loco", ()=>setQuale("proloco")]}/>;
-  if (quale === "proloco") return <Magazzino ctx={ctxProLoco} title="Magazzino Pro Loco" onBack={()=>setQuale(null)} altro={["Futsal", ()=>setQuale("futsal")]}/>;
-  const info = c => {
-    const gm = giacenzeMap(c.movimenti);
-    const pos = Object.entries(gm).filter(([k,q]) => Math.abs(q) > 0.0001 && c.artById[k.split("|")[0]]);
-    const val = pos.reduce((s,[k,q]) => s + costoUn(c.artById[k.split("|")[0]])*q, 0);
-    return {pos: pos.length, val, luoghi: c.ubicazioni.length};
-  };
-  const strade = [
-    {k:"futsal",  t:"Futsal",   d:"Bar, cucina e attrezzature del Futsal Fabbrico", ico:"palla", c:ctx},
-    {k:"proloco", t:"Pro Loco", d:"Materiale, attrezzature e scorte della Pro Loco", ico:"municipio", c:ctxProLoco}
-  ];
+  const [gest, setGest] = useState(false);
+  const attivi = ctx.magList.filter(m => !m.archiviato);
+  const m = attivi.find(x => x.id === quale);
+  if (m){
+    const props = {title: "Magazzino " + m.nome, onBack: () => setQuale(null),
+      altri: attivi.filter(x => x.id !== m.id).map(x => ({id: x.id, nome: x.nome})), onVai: setQuale};
+    if (m.prefix === "")    return <Magazzino key={m.id} ctx={{...ctx, magNome: m.nome}} {...props}/>;
+    if (m.prefix === "pl_") return <Magazzino key={m.id} ctx={{...ctxProLoco, magNome: m.nome}} {...props}/>;
+    return <MagazzinoExtra key={m.id} m={m} ctx={ctx} {...props}/>;
+  }
   return <>
-    <Top title="Magazzino" hint="Scegli quale magazzino aprire"/>
+    <Top title="Magazzino" hint="Scegli quale magazzino aprire">
+      <button className="btn" onClick={() => setGest(true)}>Gestisci magazzini</button>
+    </Top>
     <div className="wrap">
       <div className="strade">
-        {strade.map(x => { const i = info(x.c); return <button key={x.k} className="strada" onClick={()=>setQuale(x.k)}>
-          <span className="strada-ico"><Ico n={x.ico} size={26}/></span>
-          <span className="strada-tit">{x.t}</span>
-          <span className="strada-desc">{x.d}</span>
-          <span className="strada-dati">
-            <span><b>{i.pos}</b> articoli in giacenza</span>
-            <span><b>{i.luoghi}</b> {i.luoghi === 1 ? "luogo" : "luoghi"}</span>
-            {i.val > 0 && <span><b>{eur(i.val,0)}</b> di valore</span>}
-          </span>
-          <span className="strada-go">Apri</span>
-        </button>; })}
+        {attivi.map(x => x.prefix === "" ? <StradaVista key={x.id} m={x} c={ctx} onClick={() => setQuale(x.id)}/>
+          : x.prefix === "pl_" ? <StradaVista key={x.id} m={x} c={ctxProLoco} onClick={() => setQuale(x.id)}/>
+          : <StradaExtra key={x.id} m={x} ctx={ctx} onClick={() => setQuale(x.id)}/>)}
       </div>
     </div>
+    {gest && <GestioneMagazzini ctx={ctx} onClose={() => setGest(false)}/>}
   </>;
 }
 
-function Magazzino({ctx, title="Magazzino", onBack, altro}){
+/* Rinomina, aggiungi, togli i magazzini. Togliere archivia: luoghi e movimenti restano salvati e si può ripristinare */
+function GestioneMagazzini({ctx, onClose}){
+  const {magList, setMagList, toast} = ctx;
+  const [lista, setLista] = useState(() => magList.map(m => ({...m})));
+  const [togli, setTogli] = useState(null);
+  const set = (id, p) => setLista(l => l.map(m => m.id === id ? {...m, ...p} : m));
+  const aggiungi = () => { const id = uid(); setLista(l => [...l, {id, nome: "Nuovo magazzino", desc: "", icona: "magazzino", prefix: "mg_" + id + "_"}]); };
+  const salva = () => {
+    if (lista.some(m => !m.archiviato && !String(m.nome || "").trim())){ toast("Ogni magazzino deve avere un nome", "err"); return; }
+    setMagList(lista.map(m => ({...m, nome: String(m.nome).trim()}))); toast("Magazzini salvati", "ok"); onClose();
+  };
+  const attivi = lista.filter(m => !m.archiviato), archiviati = lista.filter(m => m.archiviato);
+  return <Modal lg title="Gestisci magazzini" onClose={onClose} footer={<>
+    <button className="btn" onClick={aggiungi} style={{marginRight:"auto"}}>+ Aggiungi magazzino</button>
+    <button className="btn" onClick={onClose}>Annulla</button>
+    <button className="btn gold" onClick={salva}>Salva</button>
+  </>}>
+    <div className="mag-lista">{attivi.map(m => <div key={m.id} className="mag-riga">
+      <div className="mag-icone">{MAG_ICONE.map(k => <button key={k} className={"mag-ico" + ((m.icona || "magazzino") === k ? " on" : "")} aria-label={k} onClick={() => set(m.id, {icona: k})}><Ico n={k} size={20}/></button>)}</div>
+      <div className="formgrid" style={{flex:1}}>
+        <Field label="Nome"><input value={m.nome || ""} onChange={e => set(m.id, {nome: e.target.value})}/></Field>
+        <Field label="Descrizione"><input value={m.desc || ""} onChange={e => set(m.id, {desc: e.target.value})} placeholder="Cosa contiene"/></Field>
+      </div>
+      {m.id === "futsal"
+        ? <span className="small muted" style={{maxWidth:150}}>Magazzino principale: qui arrivano i carichi degli ordini</span>
+        : <button className="btn danger sm" onClick={() => setTogli(m)}>Togli</button>}
+    </div>)}</div>
+    {archiviati.length > 0 && <>
+      <div className="exp-tit" style={{marginTop:18}}>Magazzini tolti</div>
+      {archiviati.map(m => <div key={m.id} className="mag-riga" style={{opacity:.75}}>
+        <span className="strada-ico" style={{width:36,height:36,margin:0}}><Ico n={m.icona || "magazzino"} size={18}/></span>
+        <strong style={{flex:1}}>{m.nome}</strong>
+        <button className="btn sm" onClick={() => set(m.id, {archiviato: false})}>Ripristina</button>
+      </div>)}
+    </>}
+    {togli && <Confirm text={"Togli il magazzino “" + togli.nome + "”? Sparisce dall'elenco, ma luoghi, giacenze e movimenti restano salvati: puoi ripristinarlo da qui quando vuoi."}
+      onClose={() => setTogli(null)} onYes={() => set(togli.id, {archiviato: true})}/>}
+  </Modal>;
+}
+
+function Magazzino({ctx, title="Magazzino", onBack, altri, onVai}){
   const [sub, setSub] = useState("giacenze");
   const subs = [["giacenze","Giacenze"],["movimenti","Movimenti"],["luoghi","Luoghi di stoccaggio"],["cespiti","Cespiti"]];
   return <>
     <Top title={title} hint="Giacenze per luogo, movimenti e beni durevoli">
       {onBack && <button className="btn" onClick={onBack}>← Magazzini</button>}
-      {altro && <button className="btn" onClick={altro[1]}>Vai a {altro[0]}</button>}
+      {altri && altri.length === 1 && <button className="btn" onClick={() => onVai(altri[0].id)}>Vai a {altri[0].nome}</button>}
+      {altri && altri.length > 1 && <Sel value="" placeholder="Vai a un altro magazzino…" style={{width:"auto",minWidth:200}}
+        options={altri.map(x => ({v: x.id, l: x.nome}))} onChange={v => v && onVai(v)}/>}
     </Top>
     <div className="subtabs">
       {subs.map(([k,l]) => <button key={k} className={sub===k?"on":""} onClick={()=>setSub(k)}>{l}</button>)}
@@ -2628,15 +2721,15 @@ function Giacenze({ctx}){
         const qta = r.giacenza || r.quantita;
         if (!qta) return;
         // Magazzino Pro Loco: gli articoli e i luoghi che mancano vengono creati in automatico
-        if (!a && proLoco){
-          a = {id:uid(), codice:r.codice||"", descrizione:r.descrizione, fornitore:r.fornitore||"", categoria:r.categoria||"Pro Loco",
+        if (!a && ctx.secondario){
+          a = {id:uid(), codice:r.codice||"", descrizione:r.descrizione, fornitore:r.fornitore||"", categoria:r.categoria||ctx.magNome||"Varie",
                um:r.um||"pz", prezzo:r.prezzo||0, iva:r.iva===null?0:r.iva, contenuto:1, umBase:r.um||"pz", prezzoVendita:0,
                scortaMin:0, cespite:false, note:r.note||"", attivo:true};
           idxA[norm(a.descrizione)] = a; nuoviA.push(a);
         }
         if (!a) return;
         let u = idxU[norm(r.ubicazione)];
-        if (!u && proLoco && r.ubicazione){
+        if (!u && ctx.secondario && r.ubicazione){
           u = {id:uid(), nome:r.ubicazione, tipo:"Magazzino", indirizzo:"", responsabile:"", note:""};
           idxU[norm(u.nome)] = u; nuoviU.push(u);
         }
@@ -2671,7 +2764,7 @@ function Giacenze({ctx}){
       <button className="btn gold" onClick={()=>setExp(true)}>Esporta</button>
       <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{display:"none"}} onChange={importa}/>
     </div>
-    {exp && <EsportaModal titolo={"Magazzino " + (proLoco ? "Pro Loco" : "Futsal")} file={"giacenze_" + (proLoco ? "proloco" : "futsal")} onClose={()=>setExp(false)}
+    {exp && <EsportaModal titolo={"Magazzino " + ctx.magNome} file={"giacenze_" + slug(ctx.magNome)} onClose={()=>setExp(false)}
       iniziali={{q, luogo: fUb && ubById[fUb] ? [ubById[fUb].nome] : [], disp: soloDisp}}
       viste={[{k:"g", l:"Giacenze",
         righe: Object.entries(gm).map(([k,qta]) => { const [aid, u_] = k.split("|"); const a = artById[aid]; if (!a) return null; const u = ubById[u_];
@@ -2734,12 +2827,105 @@ function RettificaModal({riga, onClose, onSave}){
   </Modal>;
 }
 
+/* Inserimento multiplo: dati comuni una volta sola, poi tante righe articolo + quantità.
+   "Conta" scrive la quantità contata e registra la rettifica che serve per arrivarci. */
+const CONTA = "Conta (imposta giacenza)";
+function MovimentiMultipli({ctx, onClose}){
+  const {articoli, setArticoli, movimenti, setMovimenti, ubicazioni, toast} = ctx;
+  const rigaVuota = () => ({id: uid(), testo: "", qta: "", valore: ""});
+  const [com, setCom] = useState(() => ({data: today(), tipo: "Carico", ubicazioneId: ubicazioni[0] ? ubicazioni[0].id : "", ubicazioneDest: "", note: ""}));
+  const [righe, setRighe] = useState(() => Array.from({length: 6}, rigaVuota));
+  const [incolla, setIncolla] = useState(false);
+  const [testoInc, setTestoInc] = useState("");
+  const idx = useMemo(() => { const m = {}; articoli.forEach(a => m[norm(a.descrizione)] = a); return m; }, [articoli]);
+  const gm = useMemo(() => giacenzeMap(movimenti), [movimenti]);
+  const setR = (id, p) => setRighe(l => l.map(r => r.id === id ? {...r, ...p} : r));
+  const numOk = v => String(v).trim() !== "" && /^-?\d+([.,]\d+)?$/.test(String(v).trim().replace(/\s/g, ""));
+  const valide = righe.filter(r => r.testo.trim() && numOk(r.qta) && (com.tipo === CONTA || n(r.qta) !== 0));
+  const nuovi = [...new Set(valide.filter(r => !idx[norm(r.testo)]).map(r => r.testo.trim().toUpperCase()))];
+  const giac = a => a ? (gm[a.id + "|" + (com.ubicazioneId || "")] || 0) : 0;
+
+  const daIncolla = () => {
+    const rs = testoInc.split(/\r?\n/).map(l => l.split(/\t|;/).map(x => x.trim())).filter(c => c[0])
+      .map(c => ({id: uid(), testo: c[0], qta: c[1] ? String(n(c[1])) : "", valore: c[2] ? String(n(c[2])) : ""}));
+    if (!rs.length){ toast("Niente da incollare", "err"); return; }
+    setRighe(l => [...l.filter(r => r.testo.trim()), ...rs]); setTestoInc(""); setIncolla(false);
+    toast(rs.length + " righe aggiunte", "ok");
+  };
+  const salva = () => {
+    if (!valide.length){ toast("Scrivi almeno un articolo con la quantità", "err"); return; }
+    if (com.tipo === "Trasferimento" && !com.ubicazioneDest){ toast("Scegli il luogo di destinazione", "err"); return; }
+    const creati = {}, movs = [];
+    valide.forEach(r => {
+      const k = norm(r.testo);
+      let a = idx[k] || creati[k];
+      if (!a){
+        a = {id: uid(), codice: "", descrizione: r.testo.trim().toUpperCase(), fornitore: "", categoria: ctx.secondario ? ctx.magNome : "Varie", um: "pz", prezzo: 0, iva: 0.22,
+             contenuto: 1, umBase: "pz", prezzoVendita: 0, scortaMin: 0, cespite: false, note: "Creato da inserimento multiplo", attivo: true};
+        creati[k] = a;
+      }
+      const vu = String(r.valore).trim() !== "" ? n(r.valore) : costoUn(a);
+      if (com.tipo === CONTA){
+        const prima = giac(idx[k]), delta = n(r.qta) - prima;
+        if (Math.abs(delta) < 0.0001) return;
+        movs.push({id: uid(), data: com.data, tipo: "Rettifica", articoloId: a.id, quantita: delta, ubicazioneId: com.ubicazioneId, valoreUnitario: vu,
+                   note: ("Conta: da " + num(prima, 2) + " a " + num(n(r.qta), 2) + (com.note ? " · " + com.note : ""))});
+      } else {
+        movs.push({id: uid(), data: com.data, tipo: com.tipo, articoloId: a.id, quantita: n(r.qta), ubicazioneId: com.ubicazioneId,
+                   ubicazioneDest: com.tipo === "Trasferimento" ? com.ubicazioneDest : undefined, valoreUnitario: vu, note: com.note});
+      }
+    });
+    const nuoviA = Object.values(creati);
+    if (nuoviA.length) setArticoli(l => [...l, ...nuoviA]);
+    if (movs.length) setMovimenti(l => [...movs.map(m => { const x = {...m}; if (x.ubicazioneDest === undefined) delete x.ubicazioneDest; return x; }), ...l]);
+    toast(movs.length + " movimenti registrati" + (nuoviA.length ? " · " + nuoviA.length + " articoli nuovi" : ""), "ok");
+    onClose();
+  };
+
+  return <Modal lg title="Inserimento multiplo" onClose={onClose} footer={<>
+    <span className="small muted" style={{marginRight:"auto"}}>{valide.length === 1 ? "1 riga pronta" : valide.length + " righe pronte"}{nuovi.length ? " · " + nuovi.length + (nuovi.length === 1 ? " articolo nuovo" : " articoli nuovi") : ""}</span>
+    <button className="btn" onClick={onClose}>Annulla</button>
+    <button className="btn gold" disabled={!valide.length} onClick={salva}>{valide.length === 1 ? "Registra 1 movimento" : "Registra " + (valide.length || "") + " movimenti"}</button>
+  </>}>
+    <div className="formgrid" style={{marginBottom:16}}>
+      <Field label="Data"><input type="date" value={com.data} onChange={e => setCom({...com, data: e.target.value})}/></Field>
+      <Field label="Tipo"><Sel value={com.tipo} onChange={v => setCom({...com, tipo: v})} options={[...TIPI_MOV, CONTA]}/></Field>
+      <Field label={com.tipo === "Trasferimento" ? "Da" : "Luogo"}><Sel value={com.ubicazioneId} placeholder="—" options={ubicazioni.map(u => ({v: u.id, l: u.nome}))} onChange={v => setCom({...com, ubicazioneId: v})}/></Field>
+      {com.tipo === "Trasferimento" && <Field label="Verso"><Sel value={com.ubicazioneDest} placeholder="—" options={ubicazioni.map(u => ({v: u.id, l: u.nome}))} onChange={v => setCom({...com, ubicazioneDest: v})}/></Field>}
+      <Field label="Note (per tutte le righe)"><input value={com.note} onChange={e => setCom({...com, note: e.target.value})} placeholder="es. Avanzi Vigilia"/></Field>
+    </div>
+    {com.tipo === CONTA && <p className="small muted" style={{margin:"-6px 0 12px"}}>Scrivi quanti pezzi hai contato: l'app registra la rettifica che porta la giacenza a quel numero.</p>}
+    <datalist id="mm-art">{articoli.map(a => <option key={a.id} value={a.descrizione}/>)}</datalist>
+    <table className="mm-tab">
+      <thead><tr><th>Articolo</th><th className="t-right" style={{width:120}}>{com.tipo === CONTA ? "Contati" : "Quantità"}</th><th className="t-right" style={{width:130}}>Valore unit.</th><th style={{width:44}}></th></tr></thead>
+      <tbody>{righe.map(r => { const a = idx[norm(r.testo)]; return <tr key={r.id}>
+        <td><input list="mm-art" value={r.testo} onChange={e => setR(r.id, {testo: e.target.value})} placeholder="Scrivi o scegli un articolo…"/>
+          {r.testo.trim() && <div className="small" style={{marginTop:3, color: a ? "var(--muted)" : "var(--gold-dark)"}}>
+            {a ? (com.tipo === CONTA ? "Ora in giacenza: " + num(giac(a), 2) + " " + (a.um || "") : (a.um || "pz") + " · costo " + num(costoUn(a), 2) + " €") : "Articolo nuovo: verrà creato"}</div>}</td>
+        <td><input inputMode="decimal" value={r.qta} onChange={e => setR(r.id, {qta: e.target.value})} className="cellinput n" placeholder="0" style={{border:"1px solid var(--line)"}}/></td>
+        <td><input inputMode="decimal" value={r.valore} onChange={e => setR(r.id, {valore: e.target.value})} className="cellinput n" placeholder={a ? num(costoUn(a), 2) : "0"} style={{border:"1px solid var(--line)"}}/></td>
+        <td className="t-right"><button className="icobtn del" aria-label="Togli riga" onClick={() => setRighe(l => l.filter(x => x.id !== r.id))}><Ico n="cestino" size={17}/></button></td>
+      </tr>; })}</tbody>
+    </table>
+    <div className="btnrow" style={{marginTop:12}}>
+      <button className="btn sm" onClick={() => setRighe(l => [...l, ...Array.from({length: 5}, rigaVuota)])}>+ 5 righe</button>
+      <button className="btn sm" onClick={() => setIncolla(x => !x)}>{incolla ? "Chiudi incolla" : "Incolla da Excel"}</button>
+    </div>
+    {incolla && <div style={{marginTop:12}}>
+      <p className="small muted" style={{margin:"0 0 6px"}}>Incolla le colonne da Excel o scrivi una riga per articolo: articolo, quantità e, se vuoi, valore unitario (separati da tab o punto e virgola).</p>
+      <textarea value={testoInc} onChange={e => setTestoInc(e.target.value)} style={{minHeight:120}} placeholder={"GIN MARE CL70;3\nRED BULL LATTINA 25CL;24\nTONICA 1L SCHWEPPES;12;1,42"}/>
+      <div className="btnrow" style={{marginTop:8}}><button className="btn pri sm" onClick={daIncolla}>Aggiungi le righe</button></div>
+    </div>}
+  </Modal>;
+}
+
 function Movimenti({ctx}){
   const {movimenti, setMovimenti, articoli, artById, ubicazioni, ubById, ordini, toast} = ctx;
   const [q, setQ] = useState("");
   const [nuovo, setNuovo] = useState(null);
   const [del, setDel] = useState(null);
   const [exp, setExp] = useState(false);
+  const [multi, setMulti] = useState(false);
 
   const lista = movimenti
     .filter(m => { const a = artById[m.articoloId]; return byText(q, a?a.descrizione:"", m.note, m.tipo); })
@@ -2759,9 +2945,11 @@ function Movimenti({ctx}){
       <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca movimento…"/></div>
       <div className="spacer"/>
       <button className="btn" onClick={()=>setExp(true)}>Esporta</button>
+      <button className="btn" onClick={()=>setMulti(true)}>Inserimento multiplo</button>
       <button className="btn gold" onClick={()=>setNuovo(vuoto())}>Nuovo movimento</button>
     </div>
-    {exp && <EsportaModal titolo={"Movimenti " + (ctx.proLoco ? "Pro Loco" : "Futsal")} file={"movimenti_" + (ctx.proLoco ? "proloco" : "futsal")} onClose={()=>setExp(false)}
+    {multi && <MovimentiMultipli ctx={ctx} onClose={()=>setMulti(false)}/>}
+    {exp && <EsportaModal titolo={"Movimenti " + ctx.magNome} file={"movimenti_" + slug(ctx.magNome)} onClose={()=>setExp(false)}
       iniziali={{q}}
       viste={[{k:"m", l:"Movimenti",
         righe: movimenti.map(m => { const a = artById[m.articoloId]; const o = ordini.find(x => x.id === m.ordineId);
@@ -2784,7 +2972,7 @@ function Movimenti({ctx}){
             <td className="num">{dmy(m.data)}</td>
             <td><span className={"tag "+(m.tipo==="Carico"?"g":m.tipo==="Scarico"?"r":"n")}>{m.tipo}</span></td>
             <td>{a ? a.descrizione : <span className="muted">articolo rimosso</span>}</td>
-            <td className="t-right num">{m.tipo==="Scarico"?"−":"+"}{num(m.quantita,2)}</td>
+            <td className="t-right num">{(m.tipo==="Scarico" || n(m.quantita) < 0) ? "−" : "+"}{num(Math.abs(n(m.quantita)),2)}</td>
             <td className="small">{ubById[m.ubicazioneId] ? ubById[m.ubicazioneId].nome : "—"}{m.ubicazioneDest && ubById[m.ubicazioneDest] ? " → "+ubById[m.ubicazioneDest].nome : ""}</td>
             <td className="t-right num muted">{eur(n(m.valoreUnitario)*n(m.quantita))}</td>
             <td className="small muted">{m.note}</td>
@@ -2859,8 +3047,10 @@ function Luoghi({ctx}){
 function Cespiti({ctx}){
   const {articoli, setArticoli, ubicazioni, ubById, toast, proLoco} = ctx;
   // I cespiti con "cespProLoco" stanno solo nel magazzino Pro Loco, gli altri solo nel magazzino principale
-  const lista = articoli.filter(a => a.cespite && !!a.cespProLoco === !!proLoco);
-  const altri = articoli.filter(a => a.cespite && !!a.cespProLoco !== !!proLoco);
+  // ogni cespite appartiene a un magazzino (cespMag; per i vecchi dati cespProLoco = Pro Loco, altrimenti Futsal)
+  const mio = ctx.magId || "futsal";
+  const lista = articoli.filter(a => a.cespite && magDi(a) === mio);
+  const altri = articoli.filter(a => a.cespite && magDi(a) !== mio);
   const set = (id,p) => setArticoli(l => l.map(a => a.id===id?{...a,...p}:a));
   const esporta = () => {
     const aoa = [["CODICE","DESCRIZIONE","CATEGORIA CESPITE","FORNITORE","DATA ACQUISTO","QUANTITÀ","VALORE UNITARIO","VALORE TOTALE","ALIQUOTA AMM. %","CONTO CONTABILE","LUOGO","NOTE"]];
@@ -2887,13 +3077,13 @@ function Cespiti({ctx}){
       <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca cespite…"/></div>
       <span className="small muted">Sono cespiti gli articoli con la spunta “Cespite” in anagrafica: attrezzature, frigoriferi, spillatori, gazebo.</span>
       <div className="spacer"/>
-      {altri.length > 0 && <Sel value="" placeholder={proLoco ? "Sposta qui un cespite…" : "Riprendi un cespite dalla Pro Loco…"} style={{width:230}}
-        options={altri.map(a=>({v:a.id,l:a.descrizione}))}
-        onChange={v=>{ if (v){ set(v,{cespProLoco: !!proLoco, cespUbicazione:""}); toast("Cespite spostato","ok"); } }}/>}
+      {altri.length > 0 && <Sel value="" placeholder="Sposta qui un cespite…" style={{width:240}}
+        options={altri.map(a=>({v:a.id,l:a.descrizione + " (" + ctx.nomeMag(magDi(a)) + ")"}))}
+        onChange={v=>{ if (v){ set(v,{cespMag: mio, cespProLoco: mio === "proloco", cespUbicazione:""}); toast("Cespite spostato","ok"); } }}/>}
       <button className="btn" onClick={esportaJson}>JSON per contabilità</button>
       <button className="btn" onClick={()=>setExp(true)}>Esporta</button>
     </div>
-    {exp && <EsportaModal titolo={"Cespiti " + (proLoco ? "Pro Loco" : "Futsal")} file={"cespiti_" + (proLoco ? "proloco" : "futsal")} onClose={()=>setExp(false)}
+    {exp && <EsportaModal titolo={"Cespiti " + ctx.magNome} file={"cespiti_" + slug(ctx.magNome)} onClose={()=>setExp(false)}
       viste={[{k:"c", l:"Cespiti",
         righe: lista.map(a => { const q = n(a.cespQta)||1, vu = n(a.cespValore)||costoUn(a);
           return {codice:a.codice||"", descrizione:a.descrizione, categoria:a.cespCategoria||"", fornitore:a.fornitore||"", data:a.cespData||"", qta:q, valUn:vu, valore:q*vu,
@@ -2915,7 +3105,7 @@ function Cespiti({ctx}){
             <th className="t-right" style={{width:110}}>Valore</th><th className="t-right" style={{width:90}}>Aliquota</th>
             <th style={{width:120}}>Conto</th><th style={{minWidth:140}}>Luogo</th></tr></thead>
           <tbody>{listaVis.map(a => { const vu = n(a.cespValore)||costoUn(a); const qt = n(a.cespQta)||1; return <tr key={a.id}>
-            <td>{a.descrizione}{proLoco && <button className="icobtn" title="Riporta al magazzino principale" style={{marginLeft:6}} onClick={()=>{ set(a.id,{cespProLoco:false, cespUbicazione:""}); toast("Cespite riportato al magazzino principale"); }}><Ico n="indietro" size={16}/></button>}</td>
+            <td>{a.descrizione}{mio !== "futsal" && <button className="icobtn" title="Riporta al magazzino principale" style={{marginLeft:6}} onClick={()=>{ set(a.id,{cespMag:"futsal", cespProLoco:false, cespUbicazione:""}); toast("Cespite riportato al magazzino " + ctx.nomeMag("futsal")); }}><Ico n="indietro" size={16}/></button>}</td>
             <td><input className="cellinput" list="cesp-cat" value={a.cespCategoria||""} onChange={e=>set(a.id,{cespCategoria:e.target.value})}/></td>
             <td><input type="date" className="cellinput" value={a.cespData||""} onChange={e=>set(a.id,{cespData:e.target.value})}/></td>
             <td><Num className="cellinput n" value={a.cespQta || 1} onChange={v=>set(a.id,{cespQta:v})}/></td>
