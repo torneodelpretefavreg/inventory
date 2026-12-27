@@ -400,7 +400,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.26-3";     // collection Firestore
+const APP_VERSION = "2026.12.27-1";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -1265,6 +1265,34 @@ async function prodottiVigilia(){
   }catch(e){ console.warn("prodotti Vigilia", e); }
 }
 
+/* Ordine Vigilia 2026 da CONAD: scontrino del 24/12/2026 ore 12:20 (doc. 1583-0109), totale 200,50 €.
+   Prezzi IVA compresa con gli sconti già tolti, salvati come imponibile (IVA 22%). Una tantum. */
+const ORD_VIG_CONAD_ID = "ord_vigilia_conad_2026_12_24";
+const ORD_VIG_CONAD_RIGHE = [["CUBETTI DI GHIACCIO", 48, 1.6311, 0.22, "pz", "48 x 1,99 €"], ["SUCCO LIME LIMMI 125 ML", 2, 0.8115, 0.22, "pz", ""], ["APERITIVO APEROL 70 CL", 2, 6.877, 0.22, "pz", "9,89 € meno sconto 1,50 € a bottiglia"], ["PROSECCO VALDOBBIADENE CONEGLIANO", 18, 3.9262, 0.22, "pz", "18 x 6,09 € meno sconto Cat. Natale 23,40 €"]];
+async function ordineVigiliaConad(){
+  if (Store.mode !== "cloud" || !Store.db) return;
+  const col = Store.db.collection(DB_ROOT);
+  const refs = {g: col.doc(ORD_VIG_CONAD_ID), ord: col.doc("ordini")};
+  try{
+    await Store.db.runTransaction(async tx => {
+      const [g, o] = await Promise.all([tx.get(refs.g), tx.get(refs.ord)]);
+      if (g.exists) return;
+      const ordini = (o.exists && o.data().items) || [];
+      const num = ordini.filter(x => (x.numero || "").includes("2026")).length + 1;
+      const ordine = {
+        id: uid(), numero: String(num).padStart(3,"0") + "/2026", titolo: "ORDINE VIGILIA 2026 · CONAD", fornitore: "CONAD",
+        data: "2026-12-24", dataConsegna: "", evento: "Festa della vigilia", stato: "Ricevuto", ricevutoIl: "2026-12-24", ubicazioneId: "",
+        note: "Scontrino Conad del 24/12/2026 ore 12:20, doc. 1583-0109, totale 200,50 € (IVA 36,16 €). Prezzi IVA compresa, sconti già tolti.",
+        righe: ORD_VIG_CONAD_RIGHE.map(([descrizione, quantita, prezzo, iva, um, note]) => ({id: uid(), articoloId: "", categoria: "",
+          descrizione, fornitore: "CONAD", um, prezzo, iva, quantita, note}))
+      };
+      const ts = Date.now();
+      tx.set(refs.ord, {items: [ordine, ...ordini], ts});
+      tx.set(refs.g, {fatto: true, righe: ordine.righe.length, ts});
+    });
+  }catch(e){ console.warn("ordine Vigilia Conad", e); }
+}
+
 /* ============================ LOGO ============================ */
 /* Logo Inventory: etichetta blu con codice a barre, una barra in oro */
 function LogoInventory({size=44, code=true}){
@@ -1327,7 +1355,7 @@ function App(){
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3600);
   }, []);
   useEffect(() => { localStorage.setItem(LS_PREFIX+"tab", tab); }, [tab]);
-  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte).then(caricoVigilia).then(prodottiVigilia); valoriBevandePL(); }, []);
+  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte).then(caricoVigilia).then(prodottiVigilia).then(ordineVigiliaConad); valoriBevandePL(); }, []);
 
   const artById = useMemo(() => Object.fromEntries(articoli.map(a => [a.id, a])), [articoli]);
   const ubById  = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
