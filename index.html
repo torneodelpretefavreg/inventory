@@ -18,6 +18,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400..700&display=swap" rel="stylesheet">
 <style>
@@ -346,6 +347,8 @@ tr.riga-mag td strong.num{text-decoration:line-through;font-weight:500}
   table:not([data-compatta]) tbody tr > td:first-child[data-label=""]{position:absolute;top:14px;right:14px;grid-column:auto}
   table:not([data-compatta]) tbody td[data-title]::before,table:not([data-compatta]) tbody td[data-label=""]::before{display:none}
   table:not([data-compatta]) tbody td[data-title]{font-size:16px}
+  table:not([data-compatta]) tbody td.td-largo{grid-column:1/-1}
+  td.td-largo select{width:100%}
   .mm-tab tbody td[data-label=""]{position:absolute;top:16px;right:8px;grid-column:auto}
   .mm-tab tbody td[data-title]{padding-right:44px}
   tbody tr.riga-mag{background:#f6f7f9}
@@ -400,7 +403,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.27-1";     // collection Firestore
+const APP_VERSION = "2026.12.28-1";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -1355,7 +1358,7 @@ function App(){
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3600);
   }, []);
   useEffect(() => { localStorage.setItem(LS_PREFIX+"tab", tab); }, [tab]);
-  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte).then(caricoVigilia).then(prodottiVigilia).then(ordineVigiliaConad); valoriBevandePL(); }, []);
+  useEffect(() => { seedProLoco(); migraTosano(); aggiuntePL(); ordineVigilia().then(ordineVigiliaAggiunte).then(caricoVigilia).then(prodottiVigilia).then(ordineVigiliaConad); valoriBevandePL(); ContSync.avvia(); }, []);
 
   const artById = useMemo(() => Object.fromEntries(articoli.map(a => [a.id, a])), [articoli]);
   const ubById  = useMemo(() => Object.fromEntries(ubicazioni.map(u => [u.id, u])), [ubicazioni]);
@@ -3072,13 +3075,274 @@ function Luoghi({ctx}){
   </>;
 }
 
+/* ============================ collegamento contabilità → cespiti ============================
+   I cespiti inseriti nelle due contabilità (Futsal e Pro Loco, Realtime Database) arrivano qui da soli.
+   Comanda la contabilità: nome, quantità, valore, aliquota, data e dismissione si aggiornano da lì;
+   in Inventory si sceglie solo dove si trova il bene (luogo, categoria, conto). L'accesso alle contabilità
+   si fa una volta per dispositivo con il loro account: la password non viene salvata da Inventory. */
+const CONT_FONTI = {
+  futsal: {nome:"Contabilità Futsal", mag:"futsal", email:STAFF_EMAIL,
+    stagione: d => { const y = d.getFullYear(); return d.getMonth() >= 8 ? y + "-" + String(y+1).slice(2) : (y-1) + "-" + String(y).slice(2); },
+    prec: s => { const y = parseInt(s, 10) - 1; return y + "-" + String(y+1).slice(2); },
+    config: {apiKey:"AIzaSyAvmaW6rIBEfpim_XJmbQOIlYwInAJQJeU", authDomain:"contfutsal-fad6a.firebaseapp.com",
+      databaseURL:"https://contfutsal-fad6a-default-rtdb.europe-west1.firebasedatabase.app", projectId:"contfutsal-fad6a",
+      storageBucket:"contfutsal-fad6a.firebasestorage.app", messagingSenderId:"146841375979", appId:"1:146841375979:web:e7a506f9cb1300eccb5aae"}},
+  proloco: {nome:"Contabilità Pro Loco", mag:"proloco", email:"",
+    stagione: d => String(d.getFullYear()),
+    prec: s => String(parseInt(s, 10) - 1),
+    config: {apiKey:"AIzaSyB2SMkNp3ZdM-F9PkEs7owimT8JXVyFmzs", authDomain:"contproloco.firebaseapp.com",
+      databaseURL:"https://contproloco-default-rtdb.europe-west1.firebasedatabase.app", projectId:"contproloco",
+      storageBucket:"contproloco.firebasestorage.app", messagingSenderId:"516701479512", appId:"1:516701479512:web:b7b09f7dad889ce63ca02d"}}
+};
+const fonteDelMag = mag => Object.keys(CONT_FONTI).find(f => CONT_FONTI[f].mag === mag);
+const COLL_CESP_DOC = "collegamento_cespiti";
+const r2 = v => Math.round(n(v) * 100) / 100;
+const cespDismesso = c => !!(c.dismissione && c.dismissione.data);
+const improntaCesp = c => norm(c.conto) + "|" + r2(c.costo_storico) + "|" + (c.anno_inizio || "");
+// i cespiti importati a mano dalla contabilità Futsal hanno in nota "conto NOME, costo 123.45 €"
+const notaCont = a => { const m = /conto (.+?), costo ([\d.]+)/i.exec(a.note || ""); return m ? {conto: norm(m[1]), costo: r2(m[2])} : null; };
+
+/* campi che arrivano dalla contabilità */
+function campiCont(c, a, f, stagione){
+  const q = n(c.n_beni) > 0 ? n(c.n_beni) : 1, costo = n(c.costo_storico);
+  const p = {cespite: true, cespFonte: f, cespKey: c.k, cespStagione: stagione, cespImpronta: improntaCesp(c),
+    cespQta: q, cespValore: Math.round(costo / q * 10000) / 10000, cespAliquota: Math.round(n(c.aliquota) * 10000) / 100,
+    cespNomeCont: c.conto || ""};
+  if (c.data_inizio) p.cespData = String(c.data_inizio).slice(0, 10);
+  // il nome si aggiorna solo se cambia in contabilità: al primo collegamento resta quello di Inventory
+  if (a && a.cespNomeCont && a.cespNomeCont !== c.conto && c.conto) p.descrizione = c.conto;
+  p.cespDismesso = cespDismesso(c) ? String(c.dismissione.data).slice(0, 10) : "";
+  return p;
+}
+const cambia = (a, p) => Object.keys(p).some(k => (a[k] ?? "") !== (p[k] ?? ""));
+
+/* Applica i cespiti di una contabilità all'anagrafica (transazione su Firestore).
+   scelte: solo alla conferma del primo collegamento, {chiaveCespite: "nuovo" | "ignora" | idArticolo} */
+async function applicaCespitiCont(f, stagione, cespiti, scelte){
+  const F = CONT_FONTI[f];
+  const out = {creati: 0, collegati: 0, aggiornati: 0, dismessi: 0, daAbbinare: [], confermato: false};
+  if (Store.mode !== "cloud" || !Store.db) return out;
+  const col = Store.db.collection(DB_ROOT);
+  const refA = col.doc("articoli"), refC = col.doc(COLL_CESP_DOC);
+  await Store.db.runTransaction(async tx => {
+    Object.assign(out, {creati: 0, collegati: 0, aggiornati: 0, dismessi: 0, daAbbinare: []});
+    const [sa, sc] = await Promise.all([tx.get(refA), tx.get(refC)]);
+    if (!sa.exists) return;
+    const arts = clone(sa.data().items || []);
+    const coll = (sc.exists && sc.data().items) || [];
+    const rec0 = coll.find(x => x.id === f) || {id: f, confermato: false, ignorati: []};
+    const rec = {...rec0, ignorati: [...(rec0.ignorati || [])]};
+    const usati = new Set();
+    let modificati = false;
+    const libero = a => !usati.has(a.id);
+    const delMag = a => a.cespite && magDi(a) === F.mag && !a.cespFonte;
+    for (const c of cespiti){
+      const imp = improntaCesp(c), dism = cespDismesso(c);
+      let a = arts.find(x => x.cespFonte === f && x.cespStagione === stagione && x.cespKey === c.k && libero(x))
+           || arts.find(x => x.cespFonte === f && x.cespImpronta === imp && libero(x))
+           || arts.find(x => delMag(x) && libero(x) && (nc => nc && nc.conto === norm(c.conto) && Math.abs(nc.costo - r2(c.costo_storico)) < 0.011)(notaCont(x)));
+      if (!a){
+        // nuova stagione con il nome cambiato: stesso costo e stesso anno, se è l'unico
+        const [, costoImp, annoImp] = imp.split("|");
+        const cand = arts.filter(x => x.cespFonte === f && x.cespStagione !== stagione && libero(x) && x.cespImpronta
+          && x.cespImpronta.split("|")[1] === costoImp && x.cespImpronta.split("|")[2] === annoImp);
+        if (cand.length === 1) a = cand[0];
+      }
+      const scelta = scelte && scelte[c.k];
+      if (!a && scelta && scelta !== "nuovo" && scelta !== "ignora") a = arts.find(x => x.id === scelta && libero(x));
+      if (!a && !scelte && rec.confermato && !dism){
+        const omonimi = arts.filter(x => delMag(x) && libero(x) && norm(x.descrizione) === norm(c.conto));
+        if (omonimi.length === 1) a = omonimi[0];
+      }
+      if (a){
+        usati.add(a.id);
+        const nuovo = !a.cespFonte;
+        const p = campiCont(c, a, f, stagione);
+        if (nuovo){ p.cespMag = a.cespMag || F.mag; p.cespProLoco = (a.cespMag || F.mag) === "proloco"; }
+        if (cambia(a, p)){
+          if (p.cespDismesso && !a.cespDismesso) out.dismessi++;
+          else if (nuovo) out.collegati++; else out.aggiornati++;
+          Object.assign(a, p); modificati = true;
+        }
+        continue;
+      }
+      if (dism || rec.ignorati.includes(imp)) continue;
+      if (scelte && scelta === "ignora"){ rec.ignorati.push(imp); continue; }
+      if (scelte || rec.confermato){
+        const nuovoArt = {id: uid(), codice: "", descrizione: c.conto || "Cespite", fornitore: "", categoria: "Attrezzatura", um: "pz",
+          prezzo: 0, iva: 0.22, contenuto: 1, umBase: "pz", prezzoVendita: 0, scortaMin: 0, attivo: true,
+          cespMag: F.mag, cespProLoco: F.mag === "proloco", cespCategoria: "", cespUbicazione: "",
+          note: "Dalla " + F.nome + " " + stagione, ...campiCont(c, null, f, stagione)};
+        arts.push(nuovoArt); usati.add(nuovoArt.id); out.creati++; modificati = true;
+        continue;
+      }
+      out.daAbbinare.push(c);
+    }
+    // cespiti tolti dalla contabilità (o non riportati nella nuova stagione): escono dall'elenco, l'articolo resta in anagrafica
+    if (cespiti.length) arts.forEach(a => {
+      if (a.cespFonte === f && !usati.has(a.id) && !a.cespDismesso){
+        a.cespDismesso = today(); a.cespRimosso = true; out.dismessi++; modificati = true;
+      }
+    });
+    if (scelte) rec.confermato = true;
+    if (!rec.confermato && !out.daAbbinare.length) rec.confermato = true;
+    out.confermato = rec.confermato;
+    const ts = Date.now();
+    if (modificati) tx.set(refA, {items: arts, ts});
+    if (JSON.stringify(rec) !== JSON.stringify(rec0) || rec.stagione !== stagione){
+      rec.stagione = stagione;
+      tx.set(refC, {items: [...coll.filter(x => x.id !== f), rec], ts});
+    }
+  });
+  return out;
+}
+
+/* ascolta le contabilità collegate su questo dispositivo */
+const ContSync = {
+  avviato: false, stato: {}, subs: new Set(), stacca: {},
+  emit(){ this.subs.forEach(fn => { try{ fn({...this.stato}); }catch(e){} }); },
+  set(f, p){ this.stato[f] = {...(this.stato[f] || {}), ...p}; this.emit(); },
+  app(f){ const nome = "cont_" + f; return firebase.apps.find(a => a.name === nome) || firebase.initializeApp(CONT_FONTI[f].config, nome); },
+  avvia(){
+    if (this.avviato || Store.mode !== "cloud" || !window.firebase || !firebase.database) return;
+    this.avviato = true;
+    Object.keys(CONT_FONTI).forEach(f => {
+      let app; try{ app = this.app(f); }catch(e){ this.set(f, {errore: "Contabilità non raggiungibile"}); return; }
+      app.auth().onAuthStateChanged(u => {
+        if (this.stacca[f]){ this.stacca[f](); delete this.stacca[f]; }
+        this.stato[f] = {utente: u ? u.email : null, pronto: true};
+        this.emit();
+        if (u) this.ascolta(f, app);
+      });
+    });
+  },
+  ascolta(f, app){
+    const F = CONT_FONTI[f], cur = F.stagione(new Date()), prec = F.prec(cur);
+    const val = {}; const refs = [cur, prec].map(s => app.database().ref("stagioni/" + s + "/cespiti"));
+    let timer = null;
+    const aggiorna = () => {
+      const stagione = val[cur] ? cur : (val[prec] ? prec : cur);
+      const obj = val[stagione] || {};
+      const cespiti = Object.entries(obj).map(([k, c]) => ({...c, k})).filter(c => c && c.conto);
+      this.set(f, {stagione, cespiti, errore: null});
+      clearTimeout(timer);
+      timer = setTimeout(() => this.sincronizza(f), 400);
+    };
+    const arrivati = [false, false];
+    const cbs = refs.map((r, i) => r.on("value", snap => { val[i ? prec : cur] = snap.val(); arrivati[i] = true; if (arrivati[0] && arrivati[1] && (i === 0 || !val[cur])) aggiorna(); },
+      err => this.set(f, {errore: /permission/i.test(String(err && (err.code || err.message))) ? "Questo account non può leggere i cespiti della contabilità." : "Lettura non riuscita."})));
+    this.stacca[f] = () => { refs.forEach((r, i) => r.off("value", cbs[i])); clearTimeout(timer); };
+  },
+  async sincronizza(f, scelte){
+    const s = this.stato[f]; if (!s || !s.utente || !s.stagione || !(s.cespiti || []).length) return null;
+    try{
+      const r = await applicaCespitiCont(f, s.stagione, s.cespiti || [], scelte);
+      this.set(f, {ultimo: Date.now(), daAbbinare: r.daAbbinare, confermato: r.confermato, esito: r, errore: null});
+      return r;
+    }catch(e){ console.warn("sync cespiti", f, e); this.set(f, {errore: "Aggiornamento di Inventory non riuscito."}); return null; }
+  },
+  entra(f, email, pw){ return this.app(f).auth().signInWithEmailAndPassword(email, pw); },
+  esci(f){ return this.app(f).auth().signOut(); }
+};
+function useContSync(){
+  const [s, setS] = useState(() => ({...ContSync.stato}));
+  useEffect(() => { ContSync.subs.add(setS); setS({...ContSync.stato}); return () => ContSync.subs.delete(setS); }, []);
+  return s;
+}
+
+function CollegaContModal({f, onClose}){
+  const F = CONT_FONTI[f];
+  const [email, setEmail] = useState(F.email); const [pw, setPw] = useState("");
+  const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const entra = async e => {
+    e.preventDefault(); if (busy || !email || !pw) return;
+    setErr(""); setBusy(true);
+    try{ await ContSync.entra(f, email.trim(), pw); onClose(true); }
+    catch(er){ setErr(msgAccesso(er)); setPw(""); }
+    finally{ setBusy(false); }
+  };
+  return <Modal title={"Collega la " + F.nome} onClose={()=>onClose(false)}>
+    <form onSubmit={entra} style={{display:"grid",gap:10}}>
+      <p className="small muted" style={{margin:0}}>Usa l'account con cui entri nella {F.nome}. Serve una volta sola su questo dispositivo; Inventory non salva la password.</p>
+      <Field label="Email"><input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)}/></Field>
+      <Field label="Password"><input type="password" autoComplete="current-password" autoFocus value={pw} onChange={e=>setPw(e.target.value)}/></Field>
+      {err && <div role="alert" className="neg small">{err}</div>}
+      <button type="submit" className="btn gold" disabled={busy || !pw} style={{justifyContent:"center"}}>{busy ? "Collegamento…" : "Collega"}</button>
+    </form>
+  </Modal>;
+}
+
+/* riquadro nella pagina Cespiti del magazzino Futsal e Pro Loco */
+function ContabilitaBox({f, articoli}){
+  const F = CONT_FONTI[f]; const toast = useToast();
+  const st = useContSync()[f] || {};
+  const [apri, setApri] = useState(false);
+  const [scelte, setScelte] = useState({});
+  const [busy, setBusy] = useState(false);
+  const daAbb = (!st.confermato && st.daAbbinare) || [];
+  const opzArt = useMemo(() => {
+    const liberi = articoli.filter(a => !a.cespFonte && a.attivo !== false);
+    const cesp = liberi.filter(a => a.cespite && magDi(a) === F.mag).sort((a,b) => a.descrizione.localeCompare(b.descrizione));
+    const altri = liberi.filter(a => !a.cespite).sort((a,b) => a.descrizione.localeCompare(b.descrizione));
+    return [...cesp.map(a => ({v: a.id, l: "Collega a: " + a.descrizione + " (cespite)"})), ...altri.map(a => ({v: a.id, l: "Collega a: " + a.descrizione}))];
+  }, [articoli, F.mag]);
+  const sceltaDi = c => scelte[c.k] || (() => {
+    const s = articoli.find(a => !a.cespFonte && a.cespite && magDi(a) === F.mag && norm(a.descrizione) === norm(c.conto));
+    return s ? s.id : "nuovo";
+  })();
+  const conferma = async () => {
+    setBusy(true);
+    const sc = Object.fromEntries(daAbb.map(c => [c.k, sceltaDi(c)]));
+    const r = await ContSync.sincronizza(f, sc);
+    setBusy(false);
+    if (r) toast("Cespiti collegati: " + r.creati + " nuovi, " + r.collegati + " abbinati", "ok");
+  };
+  const collegati = articoli.filter(a => a.cespFonte === f && !a.cespDismesso).length;
+
+  if (!st.pronto) return null;
+  return <div className="card" style={{marginBottom:14,padding:"12px 14px"}}>
+    <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+      <span className="dot" style={{background: st.utente && !st.errore ? "#57c08a" : "#d9a227"}}/>
+      <div style={{flex:"1 1 220px"}}>
+        <strong>{F.nome}</strong>
+        <div className="small muted">{!st.utente
+          ? "Non collegata: collegala e i cespiti inseriti lì compariranno qui da soli."
+          : st.errore ? st.errore
+          : "Collegata come " + st.utente + (st.stagione ? " · stagione " + st.stagione : "") + " · " + collegati + " cespiti collegati" + (st.ultimo ? " · aggiornato alle " + new Date(st.ultimo).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"}) : "")}</div>
+      </div>
+      {!st.utente
+        ? <button className="btn gold" onClick={()=>setApri(true)}>Collega</button>
+        : <button className="btn sm" onClick={()=>{ if (confirm("Scollegare la " + F.nome + " su questo dispositivo? I cespiti già arrivati restano in Inventory.")) ContSync.esci(f); }}>Scollega</button>}
+    </div>
+    {daAbb.length > 0 && <div style={{marginTop:12}}>
+      <div className="small" style={{marginBottom:8}}><strong>{daAbb.length} cespiti della contabilità non sono ancora in Inventory.</strong> Scegli per ognuno se crearlo o collegarlo a un articolo che c'è già. Da qui in poi i nuovi cespiti arriveranno da soli.</div>
+      <div className="scroll"><table>
+        <thead><tr><th>Cespite in contabilità</th><th className="t-right" style={{width:60}}>Qtà</th><th className="t-right" style={{width:100}}>Costo</th><th style={{minWidth:240}}>In Inventory</th></tr></thead>
+        <tbody>{daAbb.map(c => <tr key={c.k}>
+          <td>{c.conto}{c.data_inizio ? <span className="small muted"> · {dmy(c.data_inizio)}</span> : null}</td>
+          <td className="t-right num">{n(c.n_beni) || 1}</td>
+          <td className="t-right num">{eur(c.costo_storico)}</td>
+          <td className="td-largo"><Sel value={sceltaDi(c)} onChange={v=>setScelte(s=>({...s,[c.k]:v}))}
+            options={[{v:"nuovo",l:"Crea nuovo cespite"},{v:"ignora",l:"Non portare in Inventory"},...opzArt]}/></td>
+        </tr>)}</tbody>
+      </table></div>
+      <div style={{display:"flex",justifyContent:"flex-end",marginTop:10}}>
+        <button className="btn gold" disabled={busy} onClick={conferma}>{busy ? "Collegamento…" : "Conferma e collega"}</button>
+      </div>
+    </div>}
+    {apri && <CollegaContModal f={f} onClose={ok=>{ setApri(false); if (ok) toast(F.nome + " collegata","ok"); }}/>}
+  </div>;
+}
+
 function Cespiti({ctx}){
   const {articoli, setArticoli, ubicazioni, ubById, toast, proLoco} = ctx;
   // I cespiti con "cespProLoco" stanno solo nel magazzino Pro Loco, gli altri solo nel magazzino principale
   // ogni cespite appartiene a un magazzino (cespMag; per i vecchi dati cespProLoco = Pro Loco, altrimenti Futsal)
   const mio = ctx.magId || "futsal";
-  const lista = articoli.filter(a => a.cespite && magDi(a) === mio);
-  const altri = articoli.filter(a => a.cespite && magDi(a) !== mio);
+  const lista = articoli.filter(a => a.cespite && magDi(a) === mio && !a.cespDismesso);
+  const altri = articoli.filter(a => a.cespite && magDi(a) !== mio && !a.cespDismesso);
+  const dismessi = articoli.filter(a => a.cespite && magDi(a) === mio && a.cespDismesso).length;
+  const fonte = fonteDelMag(mio);
   const set = (id,p) => setArticoli(l => l.map(a => a.id===id?{...a,...p}:a));
   const esporta = () => {
     const aoa = [["CODICE","DESCRIZIONE","CATEGORIA CESPITE","FORNITORE","DATA ACQUISTO","QUANTITÀ","VALORE UNITARIO","VALORE TOTALE","ALIQUOTA AMM. %","CONTO CONTABILE","LUOGO","NOTE"]];
@@ -3121,8 +3385,9 @@ function Cespiti({ctx}){
           {k:"aliquota",l:"Amm. %",num:0,def:false},{k:"conto",l:"Conto",def:false,w:16},{k:"luogo",l:"Luogo",w:18},{k:"note",l:"Note",def:false,w:24}],
         filtri:[{k:"q",l:"Cerca",tipo:"testo",get:r=>[r.descrizione,r.codice,r.categoria]},{k:"categoria",l:"Categoria",tipo:"lista",get:r=>r.categoria},
           {k:"luogo",l:"Luogo",tipo:"lista",get:r=>r.luogo},{k:"data",l:"Data acquisto",tipo:"date",get:r=>r.data}]}]}/>}
+    {fonte && <ContabilitaBox f={fonte} articoli={articoli}/>}
     <div className="kpis" style={{marginBottom:14}}>
-      <div className="kpi acc"><div className="lab">Valore dei cespiti</div><div className="val">{eur(totale,0)}</div><div className="sub">{lista.length} beni</div></div>
+      <div className="kpi acc"><div className="lab">Valore dei cespiti</div><div className="val">{eur(totale,0)}</div><div className="sub">{lista.length} beni{dismessi ? " · " + dismessi + " dismessi non in elenco" : ""}</div></div>
     </div>
     <div className="card">
       {lista.length === 0
@@ -3133,13 +3398,21 @@ function Cespiti({ctx}){
             <th className="t-right" style={{width:110}}>Valore</th><th className="t-right" style={{width:90}}>Aliquota</th>
             <th style={{width:120}}>Conto</th><th style={{minWidth:140}}>Luogo</th></tr></thead>
           <tbody>{listaVis.map(a => { const vu = n(a.cespValore)||costoUn(a); const qt = n(a.cespQta)||1; return <tr key={a.id}>
-            <td>{a.descrizione}{mio !== "futsal" && <button className="icobtn" title="Riporta al magazzino principale" style={{marginLeft:6}} onClick={()=>{ set(a.id,{cespMag:"futsal", cespProLoco:false, cespUbicazione:""}); toast("Cespite riportato al magazzino " + ctx.nomeMag("futsal")); }}><Ico n="indietro" size={16}/></button>}</td>
+            <td>{a.descrizione}{a.cespFonte && <span className="tag n" title={"Dati dalla " + CONT_FONTI[a.cespFonte].nome} style={{marginLeft:6,fontSize:10}}>contabilità</span>}{mio !== "futsal" && <button className="icobtn" title="Riporta al magazzino principale" style={{marginLeft:6}} onClick={()=>{ set(a.id,{cespMag:"futsal", cespProLoco:false, cespUbicazione:""}); toast("Cespite riportato al magazzino " + ctx.nomeMag("futsal")); }}><Ico n="indietro" size={16}/></button>}</td>
             <td><input className="cellinput" list="cesp-cat" value={a.cespCategoria||""} onChange={e=>set(a.id,{cespCategoria:e.target.value})}/></td>
+            {a.cespFonte ? <>
+              <td className="small">{dmy(a.cespData) || "—"}</td>
+              <td className="t-right num">{num(qt, qt % 1 ? 2 : 0)}</td>
+              <td className="t-right num">{eur(vu)}</td>
+              <td className="t-right num"><strong>{eur(vu*qt)}</strong></td>
+              <td className="t-right num">{num(a.cespAliquota, 0)}%</td>
+            </> : <>
             <td><input type="date" className="cellinput" value={a.cespData||""} onChange={e=>set(a.id,{cespData:e.target.value})}/></td>
             <td><Num className="cellinput n" value={a.cespQta || 1} onChange={v=>set(a.id,{cespQta:v})}/></td>
             <td><Num className="cellinput n" value={a.cespValore || Math.round(costoUn(a)*100)/100} onChange={v=>set(a.id,{cespValore:v})}/></td>
             <td className="t-right num"><strong>{eur(vu*qt)}</strong></td>
             <td><Num className="cellinput n" value={a.cespAliquota} onChange={v=>set(a.id,{cespAliquota:v})}/></td>
+            </>}
             <td><input className="cellinput" value={a.cespConto||""} onChange={e=>set(a.id,{cespConto:e.target.value})} placeholder="es. 1.10.20"/></td>
             <td><Sel value={a.cespUbicazione||""} placeholder="—" options={ubicazioni.map(u=>({v:u.id,l:u.nome}))} onChange={v=>set(a.id,{cespUbicazione:v})}/></td>
           </tr>; })}</tbody>
