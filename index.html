@@ -403,7 +403,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.28-1";     // collection Firestore
+const APP_VERSION = "2026.12.28-2";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -3229,8 +3229,15 @@ const ContSync = {
       timer = setTimeout(() => this.sincronizza(f), 400);
     };
     const arrivati = [false, false];
-    const cbs = refs.map((r, i) => r.on("value", snap => { val[i ? prec : cur] = snap.val(); arrivati[i] = true; if (arrivati[0] && arrivati[1] && (i === 0 || !val[cur])) aggiorna(); },
-      err => this.set(f, {errore: /permission/i.test(String(err && (err.code || err.message))) ? "Questo account non può leggere i cespiti della contabilità." : "Lettura non riuscita."})));
+    const pronti = () => arrivati[0] && arrivati[1];
+    const cbs = refs.map((r, i) => r.on("value", snap => { val[i ? prec : cur] = snap.val(); arrivati[i] = true; if (pronti() && (i === 0 || !val[cur])) aggiorna(); },
+      err => {
+        console.warn("lettura cespiti", f, i ? prec : cur, err);
+        arrivati[i] = true; val[i ? prec : cur] = null;
+        // la stagione precedente può non essere leggibile: si va avanti con quella corrente
+        if (i === 0) this.set(f, {errore: /permission/i.test(String(err && (err.code || err.message))) ? "Questo account non può leggere i cespiti della contabilità (stagione " + cur + ")." : "Lettura dei cespiti non riuscita."});
+        else if (pronti()) aggiorna();
+      }));
     this.stacca[f] = () => { refs.forEach((r, i) => r.off("value", cbs[i])); clearTimeout(timer); };
   },
   async sincronizza(f, scelte){
