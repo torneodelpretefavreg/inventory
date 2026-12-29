@@ -266,6 +266,40 @@ tr.riga-mag td strong.num{text-decoration:line-through;font-weight:500}
 .chip{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:5px 11px;font-size:12.5px;cursor:pointer;color:var(--text)}
 .chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
 @media(max-width:700px){.chip{padding:7px 12px;font-size:13.5px}}
+/* filtro per tipologia */
+.tip-btn{gap:6px}
+.tip-btn.attivo{background:var(--ink);border-color:var(--ink);color:#fff}
+.tip-car{font-size:11px;opacity:.7}
+.tip-pan{flex:1 1 100%;order:99;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;gap:10px;box-shadow:0 8px 24px rgba(20,33,61,.08)}
+.tip-gr{display:grid;grid-template-columns:minmax(150px,190px) 1fr;gap:8px 12px;align-items:start}
+.chip.tip-g{font-weight:600;justify-self:start}
+.chip.mezzo{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.tip-n{margin-left:6px;font-size:11px;opacity:.6}
+.chip.on .tip-n{opacity:.8}
+.tip-piede{display:flex;gap:8px;justify-content:flex-end;border-top:1px solid var(--line);padding-top:10px}
+.tot-sel{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 12px;padding:8px 12px;background:var(--gold-soft);border-radius:10px}
+.avviso-tip{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;border-radius:12px;background:var(--gold-soft);font-size:13.5px}
+.tip-gest{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.tip-gcard{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.tip-ghead{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.tip-ghead .small{white-space:nowrap}
+.tip-ghead input{flex:1;min-width:0}
+.tip-gnome{font-weight:700}
+.tip-crow{display:flex;gap:6px;align-items:center;margin:3px 0}
+.tip-crow input{flex:1 1 140px;min-width:0}
+.tip-crow select{flex:0 0 118px;width:118px;font-size:12.5px}
+.tab-analisi tr.riga-gr td{background:#f6f7f9}
+@media(max-width:700px){
+  .tip-gr{grid-template-columns:1fr}
+  .tip-pan{padding:12px}
+  .tip-gest{grid-template-columns:1fr}
+  .tab-analisi tbody tr{grid-template-columns:1fr 1fr 1fr !important;gap:4px 10px !important;padding:10px 12px !important}
+  .tab-analisi tbody td:first-child{grid-column:1/-1;padding-left:0 !important;padding-right:0 !important}
+  .tab-analisi tbody td:first-child::before,.tab-analisi td:nth-child(5){display:none !important}
+  .tab-analisi tbody td{text-align:left !important}
+  .tab-analisi tbody td::before{font-size:10.5px !important}
+  .tab-analisi tbody tr.riga-art td:first-child{font-size:13px}
+}
 
 /* intestazione home */
 .home-brand{display:flex;align-items:center;gap:16px;padding:18px 22px;background:var(--card);border-bottom:1px solid var(--line-soft)}
@@ -403,7 +437,7 @@ const FIREBASE_CONFIG = {
 const STAFF_EMAIL = "torneodelpretefavreg@gmail.com";
 const DB_ROOT = "master";
 // versione dell'app: ad ogni pubblicazione va aggiornata insieme a version.json
-const APP_VERSION = "2026.12.28-2";     // collection Firestore
+const APP_VERSION = "2026.12.29-1";     // collection Firestore
 const LS_PREFIX = "master_v1_";
 
 /* ============================ utils ============================ */
@@ -730,7 +764,16 @@ function pdfFooter(doc){
 /* viste: [{k, l, righe:[{...}], colonne:[{k, l, num?:decimali, data?:true, somma?:true, def?:false, w?:larghezza xlsx}],
             filtri:[{k, l, tipo:"testo"|"lista"|"date"|"spunta", get:r=>valore}]}]
    iniziali: valori di partenza dei filtri (stesse chiavi), presi dalla pagina */
-function EsportaModal({titolo, file, viste, iniziali={}, onClose}){
+function conGruppo(v){
+  if (!v.colonne.some(c => c.k === "categoria") || v.colonne.some(c => c.k === "gruppo")) return v;
+  const i = v.colonne.findIndex(c => c.k === "categoria");
+  const colonne = [...v.colonne.slice(0, i), {k: "gruppo", l: "Gruppo", def: false, w: 18}, ...v.colonne.slice(i)];
+  const fi = v.filtri.findIndex(f => f.k === "categoria");
+  const filtri = fi < 0 ? v.filtri : [...v.filtri.slice(0, fi), {k: "gruppo", l: "Gruppo", tipo: "lista", get: r => r.gruppo}, ...v.filtri.slice(fi)];
+  return {...v, colonne, filtri, righe: v.righe.map(r => ({...r, gruppo: TASS.gruppoNome(r.categoria)}))};
+}
+function EsportaModal({titolo, file, viste: visteIn, iniziali={}, onClose}){
+  const viste = useMemo(() => visteIn.map(conGruppo), []);
   const [vk, setVk] = useState(viste[0].k);
   const v = viste.find(x => x.k === vk) || viste[0];
   const [f, setF] = useState(() => ({...iniziali}));
@@ -1367,7 +1410,13 @@ function App(){
     articoli.forEach(a => a.fornitore && s.add(a.fornitore));
     return [...s].filter(Boolean).sort();
   }, [fornitori, articoli]);
-  const categorie = useMemo(() => [...new Set(articoli.map(a => a.categoria).filter(Boolean))].sort(), [articoli]);
+  // gruppi e categorie: finché l'elenco non viene modificato vale quello predefinito
+  const [tassSalvata, setTassSalvata] = useColl("tassonomia", []);
+  const tassItems = tassSalvata.length ? tassSalvata : TASS_DEF;
+  const tass = useMemo(() => tassInfo(tassItems), [tassItems]);
+  TASS = tass;
+  const setTassItems = l => setTassSalvata(l);
+  const categorie = useMemo(() => [...new Set([...tass.nomi, ...articoli.map(a => a.categoria).filter(Boolean)])], [articoli, tass]);
 
   // elenco dei magazzini (nome, descrizione, icona): finché non viene modificato valgono Futsal e Pro Loco
   const [magSalvati, setMagSalvati] = useColl("magazzini", []);
@@ -1378,7 +1427,7 @@ function App(){
     articoli, setArticoli, fornitori, setFornitori, ordini, setOrdini, prodotti, setProdotti,
     ubicazioni, setUbicazioni, movimenti, setMovimenti,
     plUbicazioni, setPlUbicazioni, plMovimenti, setPlMovimenti,
-    artById, ubById, fornNomi, categorie, toast, mode, setTab,
+    artById, ubById, fornNomi, categorie, tass, tassItems, setTassItems, toast, mode, setTab,
     magList, setMagList, nomeMag, magId: "futsal", magNome: nomeMag("futsal"), secondario: false
   };
 
@@ -1599,7 +1648,8 @@ function rigaDaArticolo(a){
 }
 
 function Ordini({ctx}){
-  const {ordini, setOrdini, toast} = ctx;
+  const {ordini, setOrdini, toast, tass, artById} = ctx;
+  const [tip, setTip] = useState([]);
   const [openIds, setOpenIds] = useState(() => { try{ return JSON.parse(localStorage.getItem(LS_PREFIX+"openOrd") || "[]"); }catch(e){ return []; } });
   // un ordine aperto da un'altra pagina (ricerca nel Quadro) arriva qui una volta sola
   const [activeId, setActiveId] = useState(() => { const a = localStorage.getItem(LS_PREFIX+"apriOrd"); if (a) localStorage.removeItem(LS_PREFIX+"apriOrd"); return a || null; });
@@ -1626,13 +1676,18 @@ function Ordini({ctx}){
 
   // la ricerca guarda anche dentro le righe: si trova un ordine cercando un articolo
   const righeTrovate = o => q ? (o.righe||[]).filter(r => byText(q, r.descrizione, r.categoria, r.note)) : [];
-  const lista = ordini.filter(o => (byText(q, o.titolo, o.numero, o.fornitore, o.evento) || righeTrovate(o).length > 0) && (!filtroStato || o.stato === filtroStato));
+  const catRiga = r => { const a = r.articoloId && artById[r.articoloId]; return (a && a.categoria) || r.categoria || ""; };
+  const righeTip = o => (o.righe || []).filter(r => passaTip(tip, catRiga(r)));
+  const lista = ordini.filter(o => (byText(q, o.titolo, o.numero, o.fornitore, o.evento) || righeTrovate(o).length > 0) && (!filtroStato || o.stato === filtroStato)
+    && (!tip.length || righeTip(o).length > 0));
+  const contiTip = useMemo(() => contaTip(ordini.flatMap(o => o.righe || []), catRiga), [ordini, artById, tass]);
+  const acqTip = tip.length ? lista.reduce((t, o) => { const rr = righeTip(o); return {righe: t.righe + rr.length, tot: t.tot + rr.reduce((s, r) => s + rigaTot(r).totale, 0)}; }, {righe: 0, tot: 0}) : null;
   const attivo = ordini.find(o => o.id === activeId);
   const openOrds = openIds.map(id => ordini.find(o => o.id === id)).filter(Boolean);
 
   return <>
     {expO && <EsportaModal titolo="Ordini" file="ordini" onClose={()=>setExpO(false)}
-      iniziali={{q, stato: filtroStato ? [filtroStato] : []}}
+      iniziali={{q, stato: filtroStato ? [filtroStato] : [], categoria: nomiTip(tip)}}
       viste={(() => {
         const filtri = [{k:"q",l:"Cerca",tipo:"testo",get:r=>[r.titolo,r.numero,r.fornitore,r.evento,r.articolo||""]},
           {k:"stato",l:"Stato",tipo:"lista",get:r=>r.stato},{k:"fornitore",l:"Fornitore",tipo:"lista",get:r=>r.fornitore},
@@ -1641,7 +1696,7 @@ function Ordini({ctx}){
           data:o.data||"", stato:o.stato||"", righe:t.righe, imponibile:t.imponibile, iva:t.iva, totale:t.totale}; });
         const rig = []; ordini.forEach(o => (o.righe||[]).forEach(r => { const rt = rigaTot(r);
           rig.push({numero:o.numero||"", titolo:o.titolo||"", fornitore:o.fornitore||"", evento:o.evento||"", data:o.data||"", stato:o.stato||"",
-            articolo:r.descrizione||"", categoria:r.categoria||"", um:r.um||"", qta:rt.qtaTotale, mag:rt.qtaMag, ordinata:rt.qtaLorda, costo:rt.costoUnitario, totale:rt.totale}); }));
+            articolo:r.descrizione||"", categoria:catRiga(r), um:r.um||"", qta:rt.qtaTotale, mag:rt.qtaMag, ordinata:rt.qtaLorda, costo:rt.costoUnitario, totale:rt.totale}); }));
         return [
           {k:"o", l:"Elenco ordini", righe:ord, filtri,
            colonne:[{k:"numero",l:"N.",w:10},{k:"titolo",l:"Titolo",w:32},{k:"fornitore",l:"Fornitore",w:18},{k:"evento",l:"Evento",w:20},{k:"data",l:"Data",data:true,w:12},
@@ -1673,6 +1728,7 @@ function Ordini({ctx}){
           <div className="toolbar">
             <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca ordine o articolo (es. gin mare)…"/></div>
             <Sel value={filtroStato} onChange={setFiltroStato} options={STATI} placeholder="Tutti gli stati" style={{width:150}}/>
+            <FiltroTipologia tass={tass} value={tip} onChange={setTip} conteggi={contiTip}/>
             <div className="spacer"/>
             {selO.length > 0 && <>
               <span className="tag b">{selO.length} selezionati</span>
@@ -1681,6 +1737,9 @@ function Ordini({ctx}){
             </>}
             <button className="btn" onClick={()=>setExpO(true)}>Esporta</button>
           </div>
+          {acqTip && <div className="tot-sel small">
+            <span>{lista.length} ordini con questa tipologia</span><span>{acqTip.righe} righe</span><span>Acquistato <strong>{eur(acqTip.tot)}</strong></span>
+          </div>}
           <div className="card">
             {lista.length === 0
               ? <Empty action={<button className="btn gold" onClick={creaOrdine}>Crea il primo ordine</button>}>Nessun ordine da mostrare.</Empty>
@@ -1816,7 +1875,7 @@ function OrdineEditor({ordine, patch, ctx, onClose}){
     const rt = rigaTot(r);
     switch(c.k){
       case "fornitore": return <input className="cellinput" list="forn-list" value={r.fornitore || ""} onChange={e=>setRiga(r.id,{fornitore:e.target.value})}/>;
-      case "categoria": return <input className="cellinput" list="cat-list" value={r.categoria || ""} onChange={e=>setRiga(r.id,{categoria:e.target.value})}/>;
+      case "categoria": return <CatSel tass={ctx.tass} className="cellinput" value={r.categoria || ""} onChange={v=>setRiga(r.id,{categoria:v})}/>;
       case "um":        return <input className="cellinput" list="um-list" value={r.um || ""} onChange={e=>setRiga(r.id,{um:e.target.value})}/>;
       case "prezzo":    return <Num className="cellinput n" value={r.prezzo} onChange={v=>setRiga(r.id,{prezzo:v})}/>;
       case "iva":       return <Num className="cellinput n" value={Math.round(parseIva(r.iva)*10000)/100} onChange={v=>setRiga(r.id,{iva:parseIva(v)})}/>;
@@ -2226,10 +2285,384 @@ function esportaElencoOrdini(ordini){
 }
 
 /* ============================ ARTICOLI ============================ */
-function Articoli({ctx}){
-  const {articoli, setArticoli, fornNomi, categorie, toast} = ctx;
+/* ============================ gruppi e categorie (tipologie di bene) ============================
+   Due livelli: il gruppo (Bevande alcoliche, Cibo, …) e la categoria più specifica (Gin, Vodka, …).
+   Sull'articolo si salva solo il nome della categoria; il gruppo si ricava dall'elenco "tassonomia". */
+const TASS_SPEC = [
+  ["alcol", "Bevande alcoliche", ["Gin","Vodka","Rum","Tequila","Whisky","Amari e liquori","Aperitivi e bitter","Vino e bollicine","Birra"]],
+  ["analc", "Bevande analcoliche", ["Bibite e mixer","Energy drink","Acqua","Sciroppi","Caffè e tè"]],
+  ["cibo",  "Cibo", ["Carne e salumi","Pane e pizza","Dolci e gelati","Condimenti","Altro cibo"]],
+  ["cons",  "Materiale di consumo", ["Bicchieri","Piatti, posate e vaschette","Tovaglioli e tovaglie","Accessori bar","Ghiaccio","Cucina monouso","Pulizia e igiene"]],
+  ["attr",  "Attrezzatura", ["Cucina","Bar e frigo","Audio, luci ed elettronica","Gazebo e arredi","Sport","Sicurezza e primo soccorso","Divise e grembiuli","Attrezzi e manutenzione"]],
+  ["alle",  "Allestimenti", ["Natale e feste","Cartelli, bandiere e striscioni","Costumi e giochi"]],
+  ["uff",   "Cassa e ufficio", ["Cassa","Cancelleria ed etichette","Archivio e tesseramento"]],
+  ["altro", "Altro", ["Varie"]]
+];
+const TASS_DEF = TASS_SPEC.flatMap(([gid, gnome, cats], gi) => [
+  {id: gid, tipo: "g", nome: gnome, ord: gi},
+  ...cats.map((c, ci) => ({id: "c_" + gid + "_" + ci, tipo: "c", nome: c, gruppo: gid, ord: ci}))
+]);
+const TIP_NC = "__nc";   // chiave di "Da classificare": categoria vuota o fuori elenco
+function tassInfo(items){
+  const ord = (a, b) => (a.ord ?? 0) - (b.ord ?? 0) || a.nome.localeCompare(b.nome);
+  const gruppi = items.filter(x => x.tipo === "g").sort(ord);
+  const gById = Object.fromEntries(gruppi.map(g => [g.id, g]));
+  const altro = gById.altro || gruppi[gruppi.length - 1] || {id: "altro", nome: "Altro"};
+  const cats = items.filter(x => x.tipo === "c").map(c => gById[c.gruppo] ? c : {...c, gruppo: altro.id});
+  const byNome = {}; cats.forEach(c => { byNome[norm(c.nome)] = c; });
+  const catsDi = gid => cats.filter(c => c.gruppo === gid).sort(ord);
+  const cat = nome => byNome[norm(nome)] || null;
+  return {
+    items, gruppi, cats, catsDi, gById, altro, cat,
+    key: nome => { const c = cat(nome); return c ? c.nome : TIP_NC; },          // chiave usata dai filtri
+    gruppo: nome => { const c = cat(nome); return c ? gById[c.gruppo] : null; },
+    gruppoNome: nome => { const c = cat(nome); return c ? gById[c.gruppo].nome : "Da classificare"; },
+    nomi: cats.slice().sort((a, b) => ord(gById[a.gruppo], gById[b.gruppo]) || ord(a, b)).map(c => c.nome)
+  };
+}
+let TASS = tassInfo(TASS_DEF);   // aggiornata da App a ogni modifica dell'elenco
+const passaTip = (sel, categoria) => !sel || !sel.length || sel.includes(TASS.key(categoria));
+
+/* Classificazione automatica dal nome: [regola, categoria, sicura?]. L'ordine conta. */
+const REGOLE_CAT = [
+  // oggetti che contengono nomi di bevande: prima di tutto
+  [/\b(bicchier[ei]|coppette gelato)\b/, "Bicchieri", 1],
+  [/\bvassoi\b/, "Piatti, posate e vaschette", 1],
+  [/carta forno|alluminio|pellicola/, "Cucina monouso", 1],
+  [/sacchetti di sabbia/, "Gazebo e arredi", 1],
+  [/\bbowl\b|spillator|\bfrigo|\bfreezer\b/, "Bar e frigo", 1],
+  [/macchinett?a .*caffe|bollitor|affettatric|\bpiastr[ae]\b|\bforno\b|griglie|\bfuoco\b|pentol|mestolo|attrezzi cucina|vaschette metallo|scaldavivande|popcorn/, "Cucina", 1],
+  [/gonfiabile|natale|festoni|palline di natale|coccarde|candele|carnevale/, "Natale e feste", 1],
+  [/\bcassa musica\b|speaker|microfon|\bcavi\b|\bneon\b|luciled|\bluci\b|radiolin|auricolar|telecamera|drone|carica ?pile|caricabatter|prese usb|batterie|materiale elettrico/, "Audio, luci ed elettronica", 1],
+  [/stampante|cassett[oi] (soldi|portamonete|per stampante)|contamonete|verifica banconote|buste per soldi|marsup(i|io)(?! pronto)|\bpos\b|rotolini/, "Cassa", 1],
+  // bevande alcoliche
+  [/\b(gin|roku|hendrick ?s?|malfy|larios|sopper|whitman|tanqueray|bombay|beefeater)\b/, "Gin", 1],
+  [/\b(vodka|keglevich|janoka|absolut|beluga|tovaritch|belvedere)\b/, "Vodka", 1],
+  [/\b(rum|bacardi|havana|zacapa|pampero)\b/, "Rum", 1],
+  [/\b(tequila|chancla|mezcal)\b/, "Tequila", 1],
+  [/\b(whisky|whiskey|bourbon|jameson|jack daniel ?s?)\b/, "Whisky", 1],
+  [/\b(amaro|montenegro|jagermeister|jager|limoncello|sambuca|grappa|liquore|baileys|fernet|braulio|averna)\b/, "Amari e liquori", 1],
+  [/\b(aperol|campari|martini|vermouth|bitter|aperitivo)\b/, "Aperitivi e bitter", 1],
+  [/\b(prosecco|spumante|brut|trento|ferrari|champagne|vino|valdobbiadene|franciacorta|lambrusco)\b/, "Vino e bollicine", 1],
+  [/\b(birra|birre|paulaner|forst|ipa|heineken|moretti|peroni|ichnusa|lager)\b/, "Birra", 1],
+  // analcoliche
+  [/\b(red ?bull|energy|monster)\b/, "Energy drink", 1],
+  [/\b(sciroppo|rockfruit|maracuja|passion fruit|orzata|granatina|boero)\b/, "Sciroppi", 1],
+  [/\b(acqua|boario|frasassi|pasubio|orobica|levissima)\b/, "Acqua", 1],
+  [/\b(tonica|lemon|lemonsoda|schweppes|coca|pepsi|fanta|sprite|soda|succo|santal|lime|limmi|the|dalthe|estathe|chinotto|aranciata|ginger|crodino)\b/, "Bibite e mixer", 1],
+  [/\b(caffe|capsule|tisan[ae])\b/, "Caffè e tè", 1],
+  // cibo
+  [/salsicc|wurstel|cotolett|nuggets|stinco|salamell|punta di petto|costin|bovino|suino|prosciutt|salam[ei]\b|hamburger|pollo/, "Carne e salumi", 1],
+  [/\bpane\b|pizz|focacc|piadin/, "Pane e pizza", 1],
+  [/bombolon|dolc[ei]|gelato|torta|panettone|pandoro|biscott/, "Dolci e gelati", 1],
+  [/\bsale\b|\bolio\b|salse|verdure|ketchup|maionese|senape|aceto|zucchero/, "Condimenti", 1],
+  // materiale di consumo
+  [/cubetti|ghiaccio/, "Ghiaccio", 1],
+  [/cannucc|stecchini|stuzzicadenti/, "Accessori bar", 1],
+  [/piatti|posate|scatoline|vaschett|vassoio|coppett/, "Piatti, posate e vaschette", 1],
+  [/tovaglioli|tovaglia|tovagliett|contenitori tovaglioli/, "Tovaglioli e tovaglie", 1],
+  [/guanti/, "Cucina monouso", 1],
+  [/sacchetti avis/, "Varie", 0],
+  [/spugn|paglietta|microfibra|multiuso|scottex|carta igienica|stracci|sacchetti|pattumi|detersiv|sapone/, "Pulizia e igiene", 1],
+  [/buste da asporto|\bbuste\b/, "Cucina monouso", 0],
+  // attrezzatura
+  [/gazebo|\bteli\b|picchetti|sedie|\btavoli\b|bancone|espositori|sacchetti di sabbia|\bscala\b|cariolino|gomma piuma/, "Gazebo e arredi", 1],
+  [/pallon|casacch|lavagnett|pompa|allenamento|porte da calcio|futsal/, "Sport", 1],
+  [/pronto soccorso|giubbin|gilet|sicurezza|palette traffico|estintor/, "Sicurezza e primo soccorso", 1],
+  [/treppiede(?! manifesti)/, "Audio, luci ed elettronica", 0],
+  [/grembiul|cuffie|divis[ae]|magliett|felp[ae]/, "Divise e grembiuli", 1],
+  [/cassetta attrezzi|ciapetti/, "Attrezzi e manutenzione", 0],
+  // allestimenti e ufficio
+  [/cartell|bandierin|segnatavoli|striscion|treppiede manifesti|manifest/, "Cartelli, bandiere e striscioni", 1],
+  [/costumi|giochi|pignatt|lotteria/, "Costumi e giochi", 1],
+  [/etichett|toner|pennarell|scotch|forbici|cancelleria|penne/, "Cancelleria ed etichette", 1],
+  [/archivi|tessere/, "Archivio e tesseramento", 1],
+  [/portachiavi|gadget/, "Archivio e tesseramento", 0],
+  [/kit caffe/, "Caffè e tè", 1],
+  [/cestini|cassette di legno/, "Varie", 0]
+];
+const CAT_DA_VECCHIA = {alcolici: ["Amari e liquori", 0], vini: ["Vino e bollicine", 1], bibite: ["Bibite e mixer", 0], birra: ["Birra", 1],
+  sciroppi: ["Sciroppi", 1], food: ["Altro cibo", 0], cibo: ["Altro cibo", 0], "materiale di consumo": ["Accessori bar", 0], attrezzatura: ["Attrezzi e manutenzione", 0]};
+function classifica(a){
+  const t = norm(a.descrizione);
+  for (const [re, cat, sicura] of REGOLE_CAT) if (re.test(t)) return {categoria: cat, sicura: !!sicura};
+  const v = CAT_DA_VECCHIA[norm(a.categoria)];
+  if (v) return {categoria: v[0], sicura: !!v[1]};
+  return {categoria: "Varie", sicura: false};
+}
+
+/* filtro a pillole per gruppo e categoria: value = elenco di chiavi categoria (vuoto = tutto) */
+function FiltroTipologia({tass, value, onChange, conteggi}){
+  const [aperto, setAperto] = useState(false);
+  const sel = new Set(value || []);
+  const visibili = c => !conteggi || conteggi[c.nome] > 0 || sel.has(c.nome);
+  const gruppi = tass.gruppi.map(g => ({g, cats: tass.catsDi(g.id).filter(visibili)})).filter(x => x.cats.length);
+  const nc = conteggi ? conteggi[TIP_NC] || 0 : 0;
+  const statoG = cats => { const k = cats.filter(c => sel.has(c.nome)).length; return k === 0 ? "" : k === cats.length ? " on" : " mezzo"; };
+  const toggle = nomi => {
+    const tutti = nomi.every(x => sel.has(x));
+    const s = new Set(sel); nomi.forEach(x => tutti ? s.delete(x) : s.add(x));
+    onChange([...s]);
+  };
+  const riassunto = (() => {
+    if (!sel.size) return "";
+    const parti = [];
+    tass.gruppi.forEach(g => {
+      const cats = tass.catsDi(g.id), dentro = cats.filter(c => sel.has(c.nome));
+      if (dentro.length && dentro.length === cats.length) parti.push(g.nome);
+      else dentro.forEach(c => parti.push(c.nome));
+    });
+    if (sel.has(TIP_NC)) parti.push("Da classificare");
+    return parti.length <= 2 ? parti.join(", ") : parti.slice(0, 2).join(", ") + " +" + (parti.length - 2);
+  })();
+  return <>
+    <button className={"btn tip-btn" + (sel.size ? " attivo" : "")} aria-expanded={aperto} onClick={() => setAperto(a => !a)}>
+      Tipologia{riassunto ? ": " + riassunto : ""}<span className="tip-car">{aperto ? "▴" : "▾"}</span>
+    </button>
+    {aperto && <div className="tip-pan">
+      {gruppi.map(({g, cats}) => <div key={g.id} className="tip-gr">
+        <button className={"chip tip-g" + statoG(cats)} onClick={() => toggle(cats.map(c => c.nome))}>{g.nome}</button>
+        <div className="chips">{cats.map(c => <button key={c.id} className={"chip" + (sel.has(c.nome) ? " on" : "")} onClick={() => toggle([c.nome])}>
+          {c.nome}{conteggi ? <span className="tip-n">{conteggi[c.nome] || 0}</span> : null}</button>)}</div>
+      </div>)}
+      {nc > 0 && <div className="tip-gr">
+        <button className={"chip tip-g" + (sel.has(TIP_NC) ? " on" : "")} onClick={() => toggle([TIP_NC])}>Da classificare<span className="tip-n">{nc}</span></button>
+      </div>}
+      {!gruppi.length && !nc && <span className="small muted">Niente da filtrare.</span>}
+      <div className="tip-piede">
+        <button className="btn sm" disabled={!sel.size} onClick={() => onChange([])}>Mostra tutto</button>
+        <button className="btn sm" onClick={() => setAperto(false)}>Chiudi</button>
+      </div>
+    </div>}
+  </>;
+}
+// quanti elementi per categoria, per mostrare solo le pillole utili
+const contaTip = (lista, getCat) => { const m = {}; lista.forEach(x => { const k = TASS.key(getCat(x)); m[k] = (m[k] || 0) + 1; }); return m; };
+// nomi da passare ai filtri di Esporta
+const nomiTip = sel => (sel || []).filter(k => k !== TIP_NC);
+
+/* scelta della categoria, raggruppata per gruppo */
+function CatSel({tass, value, onChange, className, style}){
+  const c = tass.cat(value);
+  return <select className={className} style={style} value={c ? c.nome : (value ? "__vecchia" : "")} onChange={e => { if (e.target.value !== "__vecchia") onChange(e.target.value); }}>
+    <option value="">—</option>
+    {!c && value && <option value="__vecchia">{value} (da classificare)</option>}
+    {tass.gruppi.map(g => <optgroup key={g.id} label={g.nome}>
+      {tass.catsDi(g.id).map(x => <option key={x.id} value={x.nome}>{x.nome}</option>)}
+    </optgroup>)}
+  </select>;
+}
+
+/* revisione della classificazione automatica: niente viene salvato finché non si preme Applica */
+function RiclassificaModal({ctx, onClose}){
+  const {articoli, setArticoli, tass, toast} = ctx;
+  const [tutti, setTutti] = useState(false);
+  const [vista, setVista] = useState("dubbi");
   const [q, setQ] = useState("");
-  const [fCat, setFCat] = useState("");
+  const proposte = useMemo(() => articoli
+    .filter(a => tutti || !tass.cat(a.categoria))
+    .map(a => { const p = classifica(a); return {a, proposta: p.categoria, sicura: p.sicura}; })
+    .sort((x, y) => (x.sicura - y.sicura) || x.a.descrizione.localeCompare(y.a.descrizione)), [articoli, tass, tutti]);
+  const [scelte, setScelte] = useState({});
+  const scelta = r => scelte[r.a.id] ?? r.proposta;
+  const dubbi = proposte.filter(r => !r.sicura).length;
+  const vis = proposte.filter(r => (vista === "tutti" || !r.sicura) && byText(q, r.a.descrizione, r.a.categoria, scelta(r)));
+  const daCambiare = proposte.filter(r => scelta(r) && scelta(r) !== r.a.categoria);
+  const applica = () => {
+    const m = Object.fromEntries(daCambiare.map(r => [r.a.id, scelta(r)]));
+    setArticoli(l => l.map(a => m[a.id] ? {...a, categoria: m[a.id]} : a));
+    toast(daCambiare.length + " articoli classificati", "ok"); onClose();
+  };
+  useEffect(() => { if (!dubbi && vista === "dubbi") setVista("tutti"); }, [dubbi]);
+  return <Modal lg title="Classifica gli articoli" onClose={onClose} footer={<>
+    <span className="small muted" style={{marginRight:"auto"}}>{daCambiare.length} articoli cambiano categoria</span>
+    <button className="btn" onClick={onClose}>Annulla</button>
+    <button className="btn gold" disabled={!daCambiare.length} onClick={applica}>Applica</button>
+  </>}>
+    <p className="small muted" style={{marginTop:0}}>Ho proposto una categoria per ogni articolo in base al nome. Controlla soprattutto quelli segnati <strong>da controllare</strong>, poi premi Applica: fino ad allora non cambia niente.</p>
+    <div className="toolbar" style={{marginBottom:10}}>
+      <div className="chips">
+        <button className={"chip" + (vista === "dubbi" ? " on" : "")} disabled={!dubbi} onClick={() => setVista("dubbi")}>Da controllare ({dubbi})</button>
+        <button className={"chip" + (vista === "tutti" ? " on" : "")} onClick={() => setVista("tutti")}>Tutti ({proposte.length})</button>
+      </div>
+      <div className="search sm"><input value={q} onChange={e => setQ(e.target.value)} placeholder="Cerca…"/></div>
+      <label className="small" style={{display:"flex",gap:6,alignItems:"center"}}>
+        <input type="checkbox" style={{width:"auto"}} checked={tutti} onChange={e => { setTutti(e.target.checked); setScelte({}); }}/> Rivedi anche quelli già classificati
+      </label>
+    </div>
+    {proposte.length === 0
+      ? <Empty>Tutti gli articoli hanno già una categoria dell'elenco.</Empty>
+      : <div className="scroll" style={{maxHeight:"52vh"}}><table>
+        <thead><tr><th>Articolo</th><th>Ora</th><th style={{minWidth:230}}>Categoria</th></tr></thead>
+        <tbody>{vis.map(r => <tr key={r.a.id}>
+          <td>{r.a.descrizione}{!r.sicura && <span className="tag r" style={{marginLeft:6,fontSize:10}}>da controllare</span>}</td>
+          <td className="small muted">{r.a.categoria || "—"}</td>
+          <td className="td-largo"><CatSel tass={tass} className="cellinput" value={scelta(r)} onChange={v => setScelte(s => ({...s, [r.a.id]: v}))}/>
+            <div className="small muted" style={{marginTop:2}}>{tass.gruppoNome(scelta(r))}</div></td>
+        </tr>)}</tbody>
+      </table></div>}
+  </Modal>;
+}
+
+/* Impostazioni → gruppi e categorie */
+function GestioneTipologie({ctx}){
+  const {tass, tassItems, setTassItems, articoli, setArticoli, toast} = ctx;
+  const [ricl, setRicl] = useState(false);
+  const [elimina, setElimina] = useState(null);   // categoria da eliminare
+  const [dest, setDest] = useState("");
+  const conta = useMemo(() => contaTip(articoli, a => a.categoria), [articoli]);
+  const daClass = conta[TIP_NC] || 0;
+  const salva = f => setTassItems(f(tassItems));
+  const rinominaCat = (c, nuovo) => {
+    nuovo = nuovo.trim(); if (!nuovo || nuovo === c.nome) return;
+    if (tass.cat(nuovo) && tass.cat(nuovo).id !== c.id){ toast("Esiste già una categoria “" + nuovo + "”", "err"); return; }
+    salva(l => l.map(x => x.id === c.id ? {...x, nome: nuovo} : x));
+    setArticoli(l => l.map(a => norm(a.categoria) === norm(c.nome) ? {...a, categoria: nuovo} : a));
+  };
+  const rinominaG = (g, nuovo) => { nuovo = nuovo.trim(); if (nuovo && nuovo !== g.nome) salva(l => l.map(x => x.id === g.id ? {...x, nome: nuovo} : x)); };
+  const nuovaCat = gid => {
+    let nome = "Nuova categoria", i = 2; while (tass.cat(nome)) nome = "Nuova categoria " + i++;
+    salva(l => [...l, {id: "c_" + uid(), tipo: "c", nome, gruppo: gid, ord: tass.catsDi(gid).length}]);
+  };
+  const nuovoGruppo = () => salva(l => [...l, {id: "g_" + uid(), tipo: "g", nome: "Nuovo gruppo", ord: tass.gruppi.length}]);
+  const eliminaG = g => salva(l => l.filter(x => x.id !== g.id).map(x => x.tipo === "c" && x.gruppo === g.id ? {...x, gruppo: tass.altro.id} : x));
+  const confermaElimina = () => {
+    const c = elimina;
+    salva(l => l.filter(x => x.id !== c.id));
+    if (conta[c.nome]) setArticoli(l => l.map(a => norm(a.categoria) === norm(c.nome) ? {...a, categoria: dest} : a));
+    toast("Categoria eliminata"); setElimina(null);
+  };
+  return <div className="card">
+    <header><h3>Gruppi e categorie</h3><div className="spacer"/>
+      <button className="btn sm" onClick={nuovoGruppo}>Nuovo gruppo</button>
+      <button className={"btn sm" + (daClass ? " gold" : "")} onClick={() => setRicl(true)}>{daClass ? "Classifica " + daClass + " articoli" : "Rivedi classificazione"}</button>
+    </header>
+    <div className="body">
+      <p className="small muted" style={{marginTop:0}}>Ogni articolo ha una categoria e ogni categoria sta in un gruppo. Servono a filtrare articoli, giacenze, movimenti e ordini e a fare le analisi per tipologia.
+        Rinominando una categoria si aggiornano anche gli articoli.</p>
+      <div className="tip-gest">{tass.gruppi.map(g => {
+        const cats = tass.catsDi(g.id);
+        return <div key={g.id} className="tip-gcard">
+          <div className="tip-ghead">
+            <input className="cellinput tip-gnome" defaultValue={g.nome} key={g.nome} onBlur={e => rinominaG(g, e.target.value)} aria-label="Nome del gruppo"/>
+            <span className="small muted">{cats.reduce((s, c) => s + (conta[c.nome] || 0), 0)} articoli</span>
+            {g.id !== tass.altro.id && <button className="icobtn del" title="Elimina gruppo (le categorie vanno in Altro)" onClick={() => eliminaG(g)}><Ico n="cestino" size={16}/></button>}
+          </div>
+          {cats.map(c => <div key={c.id} className="tip-crow">
+            <input className="cellinput" defaultValue={c.nome} key={c.nome} onBlur={e => rinominaCat(c, e.target.value)} aria-label="Nome della categoria"/>
+            <span className="small muted num" style={{minWidth:28,textAlign:"right"}}>{conta[c.nome] || 0}</span>
+            <select className="cellinput" value={c.gruppo} onChange={e => salva(l => l.map(x => x.id === c.id ? {...x, gruppo: e.target.value} : x))} aria-label="Sposta in un altro gruppo" title="Gruppo">
+              {tass.gruppi.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}
+            </select>
+            <button className="icobtn del" title="Elimina categoria" onClick={() => { setElimina(c); setDest(tass.nomi.find(x => x !== c.nome) || ""); }}><Ico n="cestino" size={16}/></button>
+          </div>)}
+          <button className="btn sm" style={{marginTop:6}} onClick={() => nuovaCat(g.id)}>Aggiungi categoria</button>
+        </div>;
+      })}</div>
+    </div>
+    {ricl && <RiclassificaModal ctx={ctx} onClose={() => setRicl(false)}/>}
+    {elimina && <Modal title={"Elimina “" + elimina.nome + "”"} onClose={() => setElimina(null)} footer={<>
+      <button className="btn" onClick={() => setElimina(null)}>Annulla</button>
+      <button className="btn danger" onClick={confermaElimina}>Elimina</button>
+    </>}>
+      {conta[elimina.nome]
+        ? <><p style={{marginTop:0}}>{conta[elimina.nome]} articoli hanno questa categoria. Dove li sposto?</p>
+            <CatSel tass={{...tass, catsDi: gid => tass.catsDi(gid).filter(x => x.id !== elimina.id)}} value={dest} onChange={setDest}/></>
+        : <p style={{margin:0}}>Nessun articolo usa questa categoria.</p>}
+    </Modal>}
+  </div>;
+}
+
+/* Magazzino → Analisi: valori per gruppo e categoria, con periodo e filtro */
+function AnalisiTipologie({ctx}){
+  const {movimenti, artById, tass, ubicazioni, ubById} = ctx;
+  const [da, setDa] = useState(""); const [a, setA] = useState("");
+  const [sel, setSel] = useState([]);
+  const [fUb, setFUb] = useState("");
+  const [aperti, setAperti] = useState({});
+  const dati = useMemo(() => {
+    const cat = {};   // chiave categoria -> {giac, entr, usc, art:{id -> {...}}}
+    const riga = (k) => cat[k] || (cat[k] = {giac: 0, entr: 0, usc: 0, art: {}});
+    movimenti.forEach(m => {
+      const art = artById[m.articoloId]; if (!art) return;
+      if (fUb && m.ubicazioneId !== fUb && m.ubicazioneDest !== fUb) return;
+      if (m.tipo === "Trasferimento" && !fUb) return;
+      const d = String(m.data || "");
+      if (a && d > a) return;
+      const k = TASS.key(art.categoria); if (!passaTip(sel, art.categoria)) return;
+      let q = m.tipo === "Scarico" ? -Math.abs(n(m.quantita)) : n(m.quantita);
+      if (m.tipo === "Trasferimento") q = m.ubicazioneDest === fUb ? Math.abs(q) : -Math.abs(q);
+      const vu = n(m.valoreUnitario) || costoUn(art);
+      const r = riga(k), ra = r.art[art.id] || (r.art[art.id] = {a: art, qta: 0, giac: 0, entr: 0, usc: 0, qe: 0, qu: 0});
+      ra.qta += q; ra.giac += q * costoUn(art);
+      if (!da || d >= da){
+        if (q > 0){ r.entr += q * vu; ra.entr += q * vu; ra.qe += q; }
+        else { r.usc += -q * vu; ra.usc += -q * vu; ra.qu += -q; }
+      }
+    });
+    Object.values(cat).forEach(r => { r.giac = Object.values(r.art).reduce((s, x) => s + x.giac, 0); });
+    return cat;
+  }, [movimenti, artById, da, a, sel, fUb, tass]);
+  const conteggi = useMemo(() => contaTip(Object.values(movimenti.reduce((m, x) => { const ar = artById[x.articoloId]; if (ar) m[ar.id] = ar; return m; }, {})), x => x.categoria), [movimenti, artById, tass]);
+  const gruppi = [...tass.gruppi.map(g => ({id: g.id, nome: g.nome, cats: tass.catsDi(g.id).map(c => c.nome)})), {id: TIP_NC, nome: "Da classificare", cats: [TIP_NC]}]
+    .map(g => { const righe = g.cats.filter(k => dati[k]).map(k => ({k, ...dati[k]}));
+      return {...g, righe, giac: righe.reduce((s, r) => s + r.giac, 0), entr: righe.reduce((s, r) => s + r.entr, 0), usc: righe.reduce((s, r) => s + r.usc, 0)}; })
+    .filter(g => g.righe.length);
+  const tot = gruppi.reduce((t, g) => ({giac: t.giac + g.giac, entr: t.entr + g.entr, usc: t.usc + g.usc}), {giac: 0, entr: 0, usc: 0});
+  const apri = k => setAperti(o => ({...o, [k]: !o[k]}));
+  const periodo = da || a ? (da ? "dal " + dmy(da) : "") + (a ? " al " + dmy(a) : "") : "da sempre";
+  return <>
+    <div className="toolbar">
+      <FiltroTipologia tass={tass} value={sel} onChange={setSel} conteggi={conteggi}/>
+      <Sel value={fUb} onChange={setFUb} options={ubicazioni.map(u => ({v: u.id, l: u.nome}))} placeholder="Tutti i luoghi" style={{width:170}}/>
+      <label className="small" style={{display:"flex",gap:6,alignItems:"center"}}>dal <input type="date" value={da} onChange={e => setDa(e.target.value)} style={{width:"auto"}}/></label>
+      <label className="small" style={{display:"flex",gap:6,alignItems:"center"}}>al <input type="date" value={a} onChange={e => setA(e.target.value)} style={{width:"auto"}}/></label>
+      {(da || a) && <button className="btn sm" onClick={() => { setDa(""); setA(""); }}>Tutto il periodo</button>}
+    </div>
+    <div className="kpis" style={{marginBottom:14}}>
+      <div className="kpi acc"><div className="lab">Valore in magazzino</div><div className="val">{eur(tot.giac, 0)}</div><div className="sub">{a ? "al " + dmy(a) : "oggi"}</div></div>
+      <div className="kpi"><div className="lab">Entrate</div><div className="val">{eur(tot.entr, 0)}</div><div className="sub">carichi e rettifiche in più, {periodo}</div></div>
+      <div className="kpi"><div className="lab">Uscite e consumi</div><div className="val">{eur(tot.usc, 0)}</div><div className="sub">scarichi e rettifiche in meno, {periodo}</div></div>
+    </div>
+    <div className="card">
+      {!gruppi.length ? <Empty>Nessun movimento per questa selezione.</Empty>
+      : <div className="scroll"><table className="tab-analisi">
+        <thead><tr><th>Tipologia</th><th className="t-right">In magazzino</th><th className="t-right">Entrate</th><th className="t-right">Uscite e consumi</th><th className="t-right">Quota</th></tr></thead>
+        <tbody>{gruppi.map(g => <React.Fragment key={g.id}>
+          <tr className="riga-gr" onClick={() => apri(g.id)} style={{cursor:"pointer"}}>
+            <td><strong>{aperti[g.id] ? "▾ " : "▸ "}{g.nome}</strong></td>
+            <td className="t-right num"><strong>{eur(g.giac)}</strong></td><td className="t-right num">{eur(g.entr)}</td><td className="t-right num">{eur(g.usc)}</td>
+            <td className="t-right num muted">{tot.giac ? num(g.giac / tot.giac * 100, 0) + "%" : "—"}</td>
+          </tr>
+          {aperti[g.id] && g.righe.map(r => <React.Fragment key={r.k}>
+            <tr className="riga-cat" onClick={() => apri(g.id + "|" + r.k)} style={{cursor:"pointer"}}>
+              <td style={{paddingLeft:26}}>{aperti[g.id + "|" + r.k] ? "▾ " : "▸ "}{r.k === TIP_NC ? "Senza categoria" : r.k}</td>
+              <td className="t-right num">{eur(r.giac)}</td><td className="t-right num">{eur(r.entr)}</td><td className="t-right num">{eur(r.usc)}</td>
+              <td className="t-right num muted">{tot.giac ? num(r.giac / tot.giac * 100, 0) + "%" : "—"}</td>
+            </tr>
+            {aperti[g.id + "|" + r.k] && Object.values(r.art).sort((x, y) => y.giac - x.giac || x.a.descrizione.localeCompare(y.a.descrizione)).map(x => <tr key={x.a.id} className="riga-art">
+              <td style={{paddingLeft:46}} className="small">{x.a.descrizione}<span className="muted"> · {num(x.qta, x.qta % 1 ? 2 : 0)} {x.a.um || ""}</span></td>
+              <td className="t-right num small">{eur(x.giac)}</td>
+              <td className="t-right num small">{x.qe ? eur(x.entr) : "—"}</td>
+              <td className="t-right num small">{x.qu ? eur(x.usc) + " (" + num(x.qu, x.qu % 1 ? 2 : 0) + ")" : "—"}</td>
+              <td></td>
+            </tr>)}
+          </React.Fragment>)}
+        </React.Fragment>)}</tbody>
+        <tfoot><tr><td>Totale selezione</td><td className="t-right num">{eur(tot.giac)}</td><td className="t-right num">{eur(tot.entr)}</td><td className="t-right num">{eur(tot.usc)}</td><td></td></tr></tfoot>
+      </table></div>}
+    </div>
+    <p className="small muted" style={{marginTop:10,maxWidth:760}}>Valori a costo d'acquisto IVA inclusa. Le uscite contano solo quello che è stato registrato come scarico o rettifica: i consumi di una festa compaiono qui dopo aver contato gli avanzi.
+      Tocca un gruppo per vedere le categorie, e una categoria per vedere gli articoli.</p>
+  </>;
+}
+
+function Articoli({ctx}){
+  const {articoli, setArticoli, fornNomi, tass, toast} = ctx;
+  const [q, setQ] = useState("");
+  const [tip, setTip] = useState([]);
+  const [ricl, setRicl] = useState(false);
+  const fCat = tip.length === 1 && tip[0] !== TIP_NC ? tip[0] : "";
   const [fForn, setFForn] = useState("");
   const [del, setDel] = useState(null);
   const [delSel, setDelSel] = useState(false);
@@ -2239,7 +2672,9 @@ function Articoli({ctx}){
   const fileRef = useRef(null);
 
   const lista = articoli.filter(a => byText(q, a.descrizione, a.codice, a.fornitore, a.categoria)
-    && (!fCat || a.categoria === fCat) && (!fForn || a.fornitore === fForn));
+    && passaTip(tip, a.categoria) && (!fForn || a.fornitore === fForn));
+  const contiTip = useMemo(() => contaTip(articoli, a => a.categoria), [articoli, tass]);
+  const daClass = contiTip[TIP_NC] || 0;
 
   const tuttiSel = lista.length > 0 && lista.every(a => sel.includes(a.id));
   const set = (id, p) => setArticoli(l => l.map(a => a.id === id ? {...a, ...p} : a));
@@ -2270,7 +2705,7 @@ function Articoli({ctx}){
             prezzoVendita: r.prezzoVendita || next[i].prezzoVendita};
           agg++;
         } else {
-          next.push({id:uid(), codice:r.codice||"", descrizione:r.descrizione, categoria:r.categoria, fornitore:r.fornitore,
+          next.push({id:uid(), codice:r.codice||"", descrizione:r.descrizione, categoria:(tass.cat(r.categoria) || {}).nome || classifica(r).categoria, fornitore:r.fornitore,
             um:r.um||"pz", prezzo:r.prezzo, iva:r.iva === null ? 0.22 : r.iva, contenuto:r.contenuto||1, umBase:r.umBase||r.um||"pz",
             prezzoVendita:r.prezzoVendita||0, scortaMin:0, cespite:false, note:r.note||"", attivo:true});
           nuovi++;
@@ -2291,7 +2726,7 @@ function Articoli({ctx}){
 
   return <>
     {exp && <EsportaModal titolo="Articoli" file="articoli" onClose={()=>setExp(false)}
-      iniziali={{q, categoria: fCat ? [fCat] : [], fornitore: fForn ? [fForn] : []}}
+      iniziali={{q, categoria: nomiTip(tip), fornitore: fForn ? [fForn] : []}}
       viste={[{k:"a", l:"Articoli",
         righe: articoli.map(a => ({codice:a.codice||"", articolo:a.descrizione, categoria:a.categoria||"", fornitore:a.fornitore||"", um:a.um||"",
           prezzo:n(a.prezzo), iva:Math.round(parseIva(a.iva)*10000)/100, costo:costoUn(a), contenuto:n(a.contenuto)||1, umBase:a.umBase||a.um||"",
@@ -2313,9 +2748,14 @@ function Articoli({ctx}){
       <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{display:"none"}} onChange={importa}/>
     </Top>
     <div className="wrap">
+      {daClass > 0 && <div className="avviso-tip">
+        <span><strong>{daClass} articoli</strong> non hanno ancora una categoria dell'elenco: classificali per filtrarli e analizzarli per tipologia.</span>
+        <button className="btn sm gold" onClick={()=>setRicl(true)}>Classifica</button>
+      </div>}
+      {ricl && <RiclassificaModal ctx={ctx} onClose={()=>setRicl(false)}/>}
       <div className="toolbar">
         <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca articolo, codice, fornitore…"/></div>
-        <Sel value={fCat} onChange={setFCat} options={categorie} placeholder="Tutte le categorie" style={{width:180}}/>
+        <FiltroTipologia tass={tass} value={tip} onChange={setTip} conteggi={contiTip}/>
         <Sel value={fForn} onChange={setFForn} options={fornNomi} placeholder="Tutti i fornitori" style={{width:180}}/>
         <div className="spacer"/>
         {sel.length > 0 && <>
@@ -2355,7 +2795,7 @@ function Articoli({ctx}){
               </td>
               <td><input className="cellinput" value={a.codice||""} onChange={e=>set(a.id,{codice:e.target.value})}/></td>
               <td><input className="cellinput" value={a.descrizione||""} onChange={e=>set(a.id,{descrizione:e.target.value})}/></td>
-              <td><input className="cellinput" list="cat-list" value={a.categoria||""} onChange={e=>set(a.id,{categoria:e.target.value})}/></td>
+              <td><CatSel tass={tass} className="cellinput" value={a.categoria||""} onChange={v=>set(a.id,{categoria:v})}/></td>
               <td><input className="cellinput" list="forn-list" value={a.fornitore||""} onChange={e=>set(a.id,{fornitore:e.target.value})}/></td>
               <td><input className="cellinput" list="um-list" value={a.um||""} onChange={e=>set(a.id,{um:e.target.value})}/></td>
               <td><Num className="cellinput n" value={a.prezzo} onChange={v=>set(a.id,{prezzo:v})}/></td>
@@ -2375,7 +2815,6 @@ function Articoli({ctx}){
         <strong>Contenuto</strong> e <strong>UM base</strong> servono ai calcoli di marginalità: una bottiglia da 1 litro ha contenuto 1 e UM base “l”, un cartone di salsiccia da 1&nbsp;kg ha contenuto 1000 e UM base “g”.
         Il costo per UM base è quello usato nelle ricette.
       </p>
-      <datalist id="cat-list">{categorie.map(c => <option key={c} value={c}/>)}</datalist>
       <datalist id="forn-list">{fornNomi.map(f => <option key={f} value={f}/>)}</datalist>
       <datalist id="um-list">{UM_LIST.map(u => <option key={u} value={u}/>)}</datalist>
     </div>
@@ -2681,7 +3120,7 @@ function GestioneMagazzini({ctx, onClose}){
 
 function Magazzino({ctx, title="Magazzino", onBack, altri, onVai}){
   const [sub, setSub] = useState("giacenze");
-  const subs = [["giacenze","Giacenze"],["movimenti","Movimenti"],["luoghi","Luoghi di stoccaggio"],["cespiti","Cespiti"]];
+  const subs = [["giacenze","Giacenze"],["movimenti","Movimenti"],["analisi","Analisi"],["luoghi","Luoghi di stoccaggio"],["cespiti","Cespiti"]];
   return <>
     <Top title={title} hint="Giacenze per luogo, movimenti e beni durevoli">
       {onBack && <button className="btn" onClick={onBack}>← Magazzini</button>}
@@ -2695,6 +3134,7 @@ function Magazzino({ctx, title="Magazzino", onBack, altri, onVai}){
     <div className="wrap">
       {sub==="giacenze"  && <Giacenze ctx={ctx}/>}
       {sub==="movimenti" && <Movimenti ctx={ctx}/>}
+      {sub==="analisi"   && <AnalisiTipologie ctx={ctx}/>}
       {sub==="luoghi"    && <Luoghi ctx={ctx}/>}
       {sub==="cespiti"   && <Cespiti ctx={ctx}/>}
     </div>
@@ -2702,8 +3142,9 @@ function Magazzino({ctx, title="Magazzino", onBack, altri, onVai}){
 }
 
 function Giacenze({ctx}){
-  const {articoli, setArticoli, artById, ubicazioni, setUbicazioni, ubById, movimenti, setMovimenti, toast, proLoco} = ctx;
+  const {articoli, setArticoli, artById, ubicazioni, setUbicazioni, ubById, movimenti, setMovimenti, toast, proLoco, tass} = ctx;
   const [q, setQ] = useState("");
+  const [tip, setTip] = useState([]);
   const [fUb, setFUb] = useState("");
   const [soloDisp, setSoloDisp] = useState(true);
   const [rett, setRett] = useState(null);
@@ -2720,21 +3161,23 @@ function Giacenze({ctx}){
     .filter(r => !fUb || (r.u && r.u.id === fUb))
     .filter(r => !soloDisp || Math.abs(r.qta) > 0.0001)
     .sort((x,y) => x.a.descrizione.localeCompare(y.a.descrizione));
-  const valTot = righe.reduce((s,r) => s + r.valore, 0);
+  const contiTip = contaTip(righe, r => r.a.categoria);
+  const righeTip = righe.filter(r => passaTip(tip, r.a.categoria));
+  const valTot = righeTip.reduce((s,r) => s + r.valore, 0);
 
   const esporta = () => {
     const aoa = [["ARTICOLO","CATEGORIA","FORNITORE","UBICAZIONE","GIACENZA","UM","COSTO UNITARIO","VALORE","SCORTA MINIMA"]];
-    righe.forEach(r => aoa.push([r.a.descrizione, r.a.categoria, r.a.fornitore, r.u?r.u.nome:"—", r.qta, r.a.um, costoUn(r.a), r.valore, n(r.a.scortaMin)]));
+    righeTip.forEach(r => aoa.push([r.a.descrizione, r.a.categoria, r.a.fornitore, r.u?r.u.nome:"—", r.qta, r.a.um, costoUn(r.a), r.valore, n(r.a.scortaMin)]));
     aoa.push([], ["","","","TOTALE","","","",valTot,""]);
     aoaToFile([{name:"GIACENZE", cols:[36,16,18,20,12,8,16,14,14], aoa}], "magazzino.xlsx");
   };
   const esportaPdf = () => {
     const doc = pdfDoc("l");
     const y = pdfHead(doc, "Situazione di magazzino", "Giacenze per luogo di stoccaggio", [
-      ["Posizioni", String(righe.length)], ["Valore totale", num(valTot,2)+" EUR"], ["Data", dmy(today())]
+      ["Posizioni", String(righeTip.length)], ["Valore totale", num(valTot,2)+" EUR"], ["Data", dmy(today())]
     ]);
     pdfTable(doc, ["Articolo","Categoria","Ubicazione","Giacenza","UM","Costo unit.","Valore"],
-      righe.map(r => [r.a.descrizione, r.a.categoria||"", r.u?r.u.nome:"—", num(r.qta,2), r.a.um||"", num(costoUn(r.a),4), num(r.valore,2)]),
+      righeTip.map(r => [r.a.descrizione, r.a.categoria||"", r.u?r.u.nome:"—", num(r.qta,2), r.a.um||"", num(costoUn(r.a),4), num(r.valore,2)]),
       y + 4, {columnStyles:{3:{halign:"right"},5:{halign:"right"},6:{halign:"right",fontStyle:"bold"}}});
     pdfFooter(doc); doc.save("magazzino.pdf");
   };
@@ -2753,7 +3196,7 @@ function Giacenze({ctx}){
         if (!qta) return;
         // Magazzino Pro Loco: gli articoli e i luoghi che mancano vengono creati in automatico
         if (!a && ctx.secondario){
-          a = {id:uid(), codice:r.codice||"", descrizione:r.descrizione, fornitore:r.fornitore||"", categoria:r.categoria||ctx.magNome||"Varie",
+          a = {id:uid(), codice:r.codice||"", descrizione:r.descrizione, fornitore:r.fornitore||"", categoria:(tass.cat(r.categoria) || {}).nome || classifica(r).categoria,
                um:r.um||"pz", prezzo:r.prezzo||0, iva:r.iva===null?0:r.iva, contenuto:1, umBase:r.um||"pz", prezzoVendita:0,
                scortaMin:0, cespite:false, note:r.note||"", attivo:true};
           idxA[norm(a.descrizione)] = a; nuoviA.push(a);
@@ -2779,12 +3222,13 @@ function Giacenze({ctx}){
 
   return <>
     <div className="kpis" style={{marginBottom:14}}>
-      <div className="kpi acc"><div className="lab">Valore di magazzino</div><div className="val">{eur(valTot,0)}</div><div className="sub">{righe.length} posizioni</div></div>
+      <div className="kpi acc"><div className="lab">Valore di magazzino</div><div className="val">{eur(valTot,0)}</div><div className="sub">{righeTip.length} posizioni{tip.length ? " nella selezione" : ""}</div></div>
       <div className="kpi"><div className="lab">Luoghi</div><div className="val">{ubicazioni.length}</div><div className="sub">{ubicazioni.map(u=>u.nome).slice(0,2).join(", ") || "nessuno"}</div></div>
       <div className="kpi"><div className="lab">Movimenti</div><div className="val">{movimenti.length}</div></div>
     </div>
     <div className="toolbar">
       <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca articolo…"/></div>
+      <FiltroTipologia tass={tass} value={tip} onChange={setTip} conteggi={contiTip}/>
       <Sel value={fUb} onChange={setFUb} options={ubicazioni.map(u=>({v:u.id,l:u.nome}))} placeholder="Tutti i luoghi" style={{width:180}}/>
       <label className="small" style={{display:"flex",gap:6,alignItems:"center"}}>
         <input type="checkbox" style={{width:"auto"}} checked={soloDisp} onChange={e=>setSoloDisp(e.target.checked)}/> Solo con giacenza
@@ -2796,7 +3240,7 @@ function Giacenze({ctx}){
       <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{display:"none"}} onChange={importa}/>
     </div>
     {exp && <EsportaModal titolo={"Magazzino " + ctx.magNome} file={"giacenze_" + slug(ctx.magNome)} onClose={()=>setExp(false)}
-      iniziali={{q, luogo: fUb && ubById[fUb] ? [ubById[fUb].nome] : [], disp: soloDisp}}
+      iniziali={{q, categoria: nomiTip(tip), luogo: fUb && ubById[fUb] ? [ubById[fUb].nome] : [], disp: soloDisp}}
       viste={[{k:"g", l:"Giacenze",
         righe: Object.entries(gm).map(([k,qta]) => { const [aid, u_] = k.split("|"); const a = artById[aid]; if (!a) return null; const u = ubById[u_];
           return {articolo:a.descrizione, categoria:a.categoria||"", fornitore:a.fornitore||"", luogo:u?u.nome:"", giacenza:qta, um:a.um||"",
@@ -2811,12 +3255,12 @@ function Giacenze({ctx}){
           {k:"sotto",l:"Solo sotto scorta",tipo:"spunta",desc:"Solo quelli sotto la scorta minima",get:r=>r.scorta>0 && r.giacenza<r.scorta}]}]}/>}
 
     <div className="card">
-      {righe.length === 0
+      {righeTip.length === 0
         ? <Empty>Nessuna giacenza: carica un ordine ricevuto oppure importa le giacenze iniziali.</Empty>
         : <div className="scroll"><table>
           <thead><tr><th>Articolo</th><th>Categoria</th><th>Luogo</th><th className="t-right">Giacenza</th><th>UM</th>
             <th className="t-right">Scorta min</th><th className="t-right">Costo unit.</th><th className="t-right">Valore</th><th style={{width:40}}></th></tr></thead>
-          <tbody>{righe.map(r => <tr key={r.key}>
+          <tbody>{righeTip.map(r => <tr key={r.key}>
             <td>{r.a.descrizione}{r.a.cespite && <span className="tag n" style={{marginLeft:6,fontSize:10}}>cespite</span>}</td>
             <td className="small">{r.a.categoria || "—"}</td>
             <td>{r.u ? r.u.nome : <span className="muted">non assegnato</span>}</td>
@@ -2951,16 +3395,21 @@ function MovimentiMultipli({ctx, onClose}){
 }
 
 function Movimenti({ctx}){
-  const {movimenti, setMovimenti, articoli, artById, ubicazioni, ubById, ordini, toast} = ctx;
+  const {movimenti, setMovimenti, articoli, artById, ubicazioni, ubById, ordini, toast, tass} = ctx;
   const [q, setQ] = useState("");
+  const [tip, setTip] = useState([]);
   const [nuovo, setNuovo] = useState(null);
   const [del, setDel] = useState(null);
   const [exp, setExp] = useState(false);
   const [multi, setMulti] = useState(false);
 
   const lista = movimenti
-    .filter(m => { const a = artById[m.articoloId]; return byText(q, a?a.descrizione:"", m.note, m.tipo); })
+    .filter(m => { const a = artById[m.articoloId]; return byText(q, a?a.descrizione:"", m.note, m.tipo) && passaTip(tip, a ? a.categoria : ""); })
     .sort((a,b) => String(b.data).localeCompare(String(a.data)));
+  const contiTip = useMemo(() => contaTip(movimenti, m => { const a = artById[m.articoloId]; return a ? a.categoria : ""; }), [movimenti, artById, tass]);
+  const totTip = lista.reduce((t, m) => { if (m.tipo === "Trasferimento") return t; const a = artById[m.articoloId];
+    const v = Math.abs(n(m.quantita)) * (n(m.valoreUnitario) || (a ? costoUn(a) : 0));
+    return (m.tipo === "Scarico" || n(m.quantita) < 0) ? {...t, usc: t.usc + v} : {...t, entr: t.entr + v}; }, {entr: 0, usc: 0});
 
   const vuoto = () => ({id:uid(), data:today(), tipo:"Carico", articoloId:"", quantita:1, ubicazioneId:ubicazioni[0]?ubicazioni[0].id:"", ubicazioneDest:"", valoreUnitario:0, note:""});
   const esporta = () => {
@@ -2974,14 +3423,18 @@ function Movimenti({ctx}){
   return <>
     <div className="toolbar">
       <div className="search"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cerca movimento…"/></div>
+      <FiltroTipologia tass={tass} value={tip} onChange={setTip} conteggi={contiTip}/>
       <div className="spacer"/>
       <button className="btn" onClick={()=>setExp(true)}>Esporta</button>
       <button className="btn" onClick={()=>setMulti(true)}>Inserimento multiplo</button>
       <button className="btn gold" onClick={()=>setNuovo(vuoto())}>Nuovo movimento</button>
     </div>
+    {(tip.length > 0 || q) && lista.length > 0 && <div className="tot-sel small">
+      <span>{lista.length} movimenti</span><span>Entrate <strong>{eur(totTip.entr)}</strong></span><span>Uscite <strong>{eur(totTip.usc)}</strong></span>
+    </div>}
     {multi && <MovimentiMultipli ctx={ctx} onClose={()=>setMulti(false)}/>}
     {exp && <EsportaModal titolo={"Movimenti " + ctx.magNome} file={"movimenti_" + slug(ctx.magNome)} onClose={()=>setExp(false)}
-      iniziali={{q}}
+      iniziali={{q, categoria: nomiTip(tip)}}
       viste={[{k:"m", l:"Movimenti",
         righe: movimenti.map(m => { const a = artById[m.articoloId]; const o = ordini.find(x => x.id === m.ordineId);
           return {data:m.data||"", tipo:m.tipo||"", articolo:a?a.descrizione:"(articolo rimosso)", categoria:a?(a.categoria||""):"", quantita:(m.tipo==="Scarico"?-1:1)*n(m.quantita),
@@ -3169,7 +3622,7 @@ async function applicaCespitiCont(f, stagione, cespiti, scelte){
       if (dism || rec.ignorati.includes(imp)) continue;
       if (scelte && scelta === "ignora"){ rec.ignorati.push(imp); continue; }
       if (scelte || rec.confermato){
-        const nuovoArt = {id: uid(), codice: "", descrizione: c.conto || "Cespite", fornitore: "", categoria: "Attrezzatura", um: "pz",
+        const nuovoArt = {id: uid(), codice: "", descrizione: c.conto || "Cespite", fornitore: "", categoria: classifica({descrizione: c.conto || ""}).categoria, um: "pz",
           prezzo: 0, iva: 0.22, contenuto: 1, umBase: "pz", prezzoVendita: 0, scortaMin: 0, attivo: true,
           cespMag: F.mag, cespProLoco: F.mag === "proloco", cespCategoria: "", cespUbicazione: "",
           note: "Dalla " + F.nome + " " + stagione, ...campiCont(c, null, f, stagione)};
@@ -3478,6 +3931,7 @@ function Setup({ctx}){
       {mode==="cloud" && <button className="btn" onClick={esci}>Esci</button>}
     </Top>
     <div className="wrap grid" style={{gap:16, maxWidth:1000}}>
+      <GestioneTipologie ctx={ctx}/>
       <div className="card">
         <header><h3>Fornitori</h3>
           <div className="search sm"><input value={qF} onChange={e=>setQF(e.target.value)} placeholder="Cerca fornitore…"/></div>
